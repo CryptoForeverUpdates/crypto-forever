@@ -90,7 +90,7 @@ export function loadEnv(): AppConfig {
 
   _config = {
     PORT: Number(process.env['PORT'] ?? 3001),
-    HOST: process.env['HOST'] ?? '127.0.0.1',
+    HOST: process.env['HOST'] ?? '0.0.0.0',
     SQLITE_DB_PATH: process.env['SQLITE_DB_PATH'] ?? path.resolve(process.cwd(), 'data', 'crypto_forever.db'),
     CORS_ORIGINS: corsOrigins,
     SIWE_DOMAIN: process.env['SIWE_DOMAIN'] ?? 'localhost',

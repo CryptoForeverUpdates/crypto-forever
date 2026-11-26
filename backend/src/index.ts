@@ -104,9 +104,17 @@ async function main() {
 
   const app = await buildApp();
 
+  // Read HOST and PORT directly from the environment for the listen call.
+  // This ensures the server always binds to 0.0.0.0 on Render (where HOST is
+  // injected as 0.0.0.0) and respects Render's auto-injected PORT value.
+  // Validation prevents NaN or non-positive values reaching Fastify.
+  const listenHost = process.env['HOST'] || '0.0.0.0';
+  const rawPort = Number(process.env['PORT']);
+  const listenPort = Number.isFinite(rawPort) && rawPort > 0 ? rawPort : cfg.PORT;
+
   try {
-    await app.listen({ port: cfg.PORT, host: cfg.HOST });
-    console.log(`[server] Crypto Forever backend listening on http://${cfg.HOST}:${cfg.PORT}`);
+    await app.listen({ port: listenPort, host: listenHost });
+    console.log(`[server] Crypto Forever backend listening on http://${listenHost}:${listenPort}`);
   } catch (err) {
     app.log.error(err);
     process.exit(1);
