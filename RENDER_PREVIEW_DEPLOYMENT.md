@@ -55,7 +55,7 @@ Before opening Render:
 
 - [ ] GitHub account: `CryptoForeverUpdates` with the repo connected
 - [ ] Render account created at https://render.com (free, no credit card for static + web service)
-- [ ] Latest commit `7ddeb97` is on the `main` branch (verify at GitHub)
+- [ ] Latest commit `b7e0572` is on the `main` branch (verify at GitHub)
 - [ ] `COOKIE_SECRET` **generated offline** by a responsible adult:
   ```
   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -276,13 +276,13 @@ fetch(`${API_BASE}/api/session`, { credentials: 'include' })
 >
 > | Browser | Behaviour |
 > |---|---|
-> | **Chrome** | Respects `SameSite=None; Secure` — login works ✅ |
-> | **Firefox** | Respects `SameSite=None; Secure` — login works ✅ |
+> | **Chrome** | Typically works — but Chrome's third-party cookie policy is under active review and may change. Browser privacy settings or extensions can block cross-site cookies. ⚠️ |
+> | **Firefox** | Typically works — but Firefox Enhanced Tracking Protection (Strict mode) can block cross-site cookies. Browser settings may override SameSite=None. ⚠️ |
 > | **Safari (ITP)** | May block cross-site cookies even with `SameSite=None` when Intelligent Tracking Prevention is active. Login may fail silently. ⚠️ |
 > | **Brave (Shields Up)** | Blocks third-party cookies by default — login will likely fail. ⚠️ |
-> | **Edge** | Respects `SameSite=None; Secure` by default — login works ✅ |
+> | **Edge** | Typically works with default settings, but privacy settings or extensions may block cross-site cookies. ⚠️ |
 >
-> **For the preview, test in Chrome or Firefox.** If testers use Safari or Brave,
+> **For the preview, test in Chrome or Firefox with default settings.** If testers use Safari or Brave,
 > they may need to lower privacy settings for the `.onrender.com` domain, or
 > you can serve both frontend and backend from the same apex domain using a
 > Vercel API proxy rewrite (eliminating the cross-site issue entirely).
@@ -312,6 +312,15 @@ The backend verifies exact equality:
 
 If these do not match the actual browser URL, every wallet sign-in will fail with a
 `400 SIWE domain mismatch` or `400 SIWE URI mismatch` error.
+
+> [!IMPORTANT]
+> **SIWE_DOMAIN and SIWE_URI are validated by exact string equality.**
+> The backend compares the values in the signed message against the configured environment
+> variables using strict equality — no normalisation is applied.
+> - Use the exact hostname and URL that Render assigns (copy-paste from the Render dashboard).
+> - Do not add `https://` to `SIWE_DOMAIN` — it must be a bare hostname only.
+> - Do not add a trailing slash to `SIWE_URI` — `https://example.onrender.com` and
+>   `https://example.onrender.com/` are treated as different values and login will fail.
 
 **For the two-origin Render preview:**
 
@@ -470,7 +479,7 @@ When ready to move beyond free preview:
 
 ## Test Results at Time of Writing
 
-All checks passed at commit `7ddeb97`:
+All checks passed at commit `b7e0572` (Phase 3 — latest commit on `main`):
 
 ```
 Frontend TypeScript    → EXIT:0  (0 errors)

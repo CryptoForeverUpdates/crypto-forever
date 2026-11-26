@@ -93,7 +93,9 @@ services:
   - type: web
     name: crypto-forever-frontend
     runtime: static
-    region: oregon
+    # NOTE: Render Static Sites are served from a global CDN — there is no selectable
+    # deployment region for static sites. The 'region' field is not applicable here
+    # and has been intentionally omitted.
     plan: free         # Static sites are free on all Render plans
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
