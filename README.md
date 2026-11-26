@@ -1,4 +1,4 @@
-# Crypto Forever
+﻿# Crypto Forever
 
 > **Your Crypto World. One Destination.**
 
