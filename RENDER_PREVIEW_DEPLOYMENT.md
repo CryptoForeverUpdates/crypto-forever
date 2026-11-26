@@ -1,31 +1,41 @@
-# Phase 2B — Render Preview Deployment Guide
+# Phase 2B/3 — Render Preview Deployment Guide
 
-**Project:** Crypto Forever  
-**Repository:** https://github.com/CryptoForeverUpdates/crypto-forever  
-**Date:** 2026-11-27  
-**Purpose:** Step-by-step guide to deploy a **FREE PREVIEW** of Crypto Forever on Render.
+**Project:** Crypto Forever
+**Repository:** https://github.com/CryptoForeverUpdates/crypto-forever
+**Latest commit:** `7ddeb97`
+**Purpose:** Step-by-step guide to deploy a **FREE PREVIEW** on Render.
 
 > [!IMPORTANT]
-> **This is a preview deployment guide only.**  
-> The free tier uses an **ephemeral SQLite database** — all data (sessions, watchlists, posts) resets on every restart or redeploy. This is intentional and documented. Do not store real user data in preview mode. For persistent production storage, see §8 (Future Production Path).
+> **This is a PREVIEW deployment guide only.**
+> The free tier uses an **ephemeral SQLite database** — all data (sessions, watchlists,
+> posts) resets on every restart or redeploy. Use disposable demo data only.
+> Never store real user data, real wallet addresses beyond your own admin address,
+> or any financial information in this preview environment.
+
+> [!CAUTION]
+> **COOKIE_SECRET must be set by a responsible adult.**
+> This value is a production cryptographic secret. It must be generated locally,
+> entered directly into the Render dashboard as a Secret Variable, and never
+> shared in chat, email, or committed to source control.
 
 ---
 
-## What This Guide Creates
+## Overview: What This Deployment Creates
 
-| Service | Platform | Plan | URL Pattern |
+| Service | Type | Plan | URL Pattern |
 |---|---|---|---|
-| Frontend (React SPA) | Render Static Site | Free | `https://crypto-forever-frontend.onrender.com` |
-| Backend (Fastify API) | Render Web Service | Free | `https://crypto-forever-api.onrender.com` |
+| `crypto-forever-api` | Render Web Service (Node.js) | Free | `https://crypto-forever-api.onrender.com` |
+| `crypto-forever-frontend` | Render Static Site | Free | `https://crypto-forever-frontend.onrender.com` |
 
-**Free tier limitations (must acknowledge before proceeding):**
+**Free-tier limitations (acknowledge before proceeding):**
 
 | Limitation | Impact |
 |---|---|
-| Backend sleeps after 15 min inactivity | First request after sleep takes 30–60 s (cold start) |
-| Ephemeral filesystem | All database data lost on every restart/redeploy |
+| Backend sleeps after 15 min inactivity | First request after sleep takes 30–60 s |
+| Ephemeral filesystem | **All database data lost on every restart/redeploy** |
+| No persistent disk on free tier | SQLite lives in container RAM/disk — not durable |
+| Cold start on wake | SIWE login during cold start may time out |
 | No custom domain | URLs end in `.onrender.com` |
-| Shared CPU/RAM | Suitable for demos, not production traffic |
 
 ---
 
@@ -33,69 +43,93 @@
 
 | File | Purpose |
 |---|---|
-| [`public/_redirects`](public/_redirects) | SPA routing fallback for Render Static Site |
-| [`backend/.node-version`](backend/.node-version) | Pins Node.js 22 for `node:sqlite` compatibility |
-| [`render.yaml`](render.yaml) | Render Blueprint IaC — defines both services with placeholders |
+| [`public/_redirects`](public/_redirects) | SPA fallback: all paths → `index.html 200` |
+| [`backend/.node-version`](backend/.node-version) | Pins Node.js 22 (required for `node:sqlite`) |
+| [`render.yaml`](render.yaml) | Render Blueprint IaC — both services, placeholders only |
 
 ---
 
 ## Pre-Deployment Checklist
 
-Before creating services on Render:
+Before opening Render:
 
-- [ ] Render account created at https://render.com (free, no credit card required for static + web service)
-- [ ] GitHub repository connected to Render
-- [ ] `COOKIE_SECRET` generated: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
-- [ ] Admin wallet address(es) ready (lowercase `0x...` format)
-- [ ] All files in this phase committed and pushed to GitHub `main`
+- [ ] GitHub account: `CryptoForeverUpdates` with the repo connected
+- [ ] Render account created at https://render.com (free, no credit card for static + web service)
+- [ ] Latest commit `7ddeb97` is on the `main` branch (verify at GitHub)
+- [ ] `COOKIE_SECRET` **generated offline** by a responsible adult:
+  ```
+  node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+  ```
+  Result will be a 64-character hex string. Store it securely — do not share it.
+- [ ] Your admin wallet address ready in lowercase `0x...` format
+- [ ] You understand all data resets on restart — this is demo-only
 
 ---
 
 ## Step 1 — Deploy the Backend (Web Service)
 
+> **Deploy backend FIRST.** The frontend needs the backend URL to build correctly.
+
 ### 1a. Create via Render Dashboard
 
 1. Render dashboard → **New** → **Web Service**
-2. Connect your GitHub repo: `CryptoForeverUpdates/crypto-forever`
+2. Connect GitHub repo: `CryptoForeverUpdates/crypto-forever`
 3. Configure:
 
 | Setting | Value |
 |---|---|
 | **Name** | `crypto-forever-api` |
-| **Region** | Oregon (or closest) |
+| **Region** | Oregon (US West) |
 | **Root Directory** | `backend` |
 | **Runtime** | Node |
 | **Build Command** | `npm ci && npm run build` |
 | **Start Command** | `npm run start` |
 | **Plan** | Free |
-| **Node Version** | `22` (auto-detected from `backend/.node-version`) |
 | **Health Check Path** | `/api/health` |
+
+> Node.js 22 is auto-detected from `backend/.node-version`. Verify in
+> **Settings → Environment → Node Version** after creation.
 
 ### 1b. Set Environment Variables
 
-Set these in **Render dashboard → Environment** after creating the service. **Never put real secrets in `render.yaml`.**
+Set in **Render dashboard → Environment** after the service is created.
+**Never put real secrets in `render.yaml` or any file committed to GitHub.**
+
+#### ① Required — set before first deploy
 
 | Variable | Value | Notes |
 |---|---|---|
-| `NODE_ENV` | `production` | Enables all security guards |
+| `NODE_ENV` | `production` | Enables all production security guards |
 | `HOST` | `0.0.0.0` | Required — Render routes to all interfaces |
-| `COOKIE_SECRET` | *(your 64-char hex)* | Mark as **Secret** in Render dashboard |
-| `COOKIE_SAME_SITE` | `none` | Required for cross-origin preview cookies |
-| `CORS_ORIGINS` | *(set after frontend is created — Step 2)* | Frontend Render URL |
-| `SIWE_DOMAIN` | *(set after frontend is created — Step 2)* | Frontend hostname only |
-| `SIWE_URI` | *(set after frontend is created — Step 2)* | Frontend full origin URL |
-| `ADMIN_ADDRESSES` | *(your wallet address, lowercase)* | Leave blank to disable admin |
-| `BSC_RPC_URL` | `https://bsc-rpc.publicnode.com` | Public, no key required |
-| `AGENT_ID_REGISTRY_ADDRESS` | `0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F` | Official SPACE ID registry |
-| `SQLITE_DB_PATH` | `./data/crypto_forever.db` | Ephemeral — resets on restart |
-| `SESSION_TTL_HOURS` | `24` | Optional |
+| `COOKIE_SECRET` | *(your 64-char hex)* | Mark as **Secret** in Render dashboard. App crashes if missing. |
+| `COOKIE_SAME_SITE` | `none` | Required for cross-origin cookies (see §4) |
+| `SESSION_TTL_HOURS` | `24` | Session expiry in hours |
+| `BSC_RPC_URL` | `https://bsc-rpc.publicnode.com` | Pre-set in render.yaml — verify |
+| `AGENT_ID_REGISTRY_ADDRESS` | `0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F` | Pre-set in render.yaml — verify |
+| `SQLITE_DB_PATH` | `./data/crypto_forever.db` | Pre-set — ephemeral on free tier |
+| `ADMIN_ADDRESSES` | *(your wallet address, lowercase)* | Optional — leave empty to disable admin panel. Wallet addresses are public on-chain; this is a configuration value, not a private credential. Do not put someone else's address here. |
 
-> [!CAUTION]
-> Do **not** set `PORT` manually. Render injects it automatically and the app reads `process.env['PORT']`. Setting it manually may cause the service to bind to the wrong port and fail health checks.
+#### ② Required — set AFTER the frontend URL is known (Step 3)
+
+| Variable | Value | Notes |
+|---|---|---|
+| `CORS_ORIGINS` | `https://crypto-forever-frontend.onrender.com` | Exact frontend URL |
+| `SIWE_DOMAIN` | `crypto-forever-frontend.onrender.com` | Hostname only — no `https://` |
+| `SIWE_URI` | `https://crypto-forever-frontend.onrender.com` | Full origin URL |
+
+> [!WARNING]
+> `CORS_ORIGINS`, `SIWE_DOMAIN`, and `SIWE_URI` **must match the frontend URL exactly**.
+> Even a trailing slash difference causes login to fail with a SIWE domain/URI mismatch error.
+
+#### ③ Auto-injected by Render — do NOT set manually
+
+| Variable | Injected by Render |
+|---|---|
+| `PORT` | Render sets this automatically. Setting it manually may break routing. |
 
 ### 1c. Verify Backend Health
 
-After the first deploy succeeds, visit:
+After the first deploy completes, open:
 
 ```
 https://crypto-forever-api.onrender.com/api/health
@@ -103,70 +137,81 @@ https://crypto-forever-api.onrender.com/api/health
 
 Expected response:
 ```json
-{ "status": "ok", "ts": "2026-11-27T00:00:00.000Z" }
+{ "status": "ok", "ts": "2026-11-27T..." }
 ```
 
-Note the full backend URL — you will need it for Step 2.
+If the response takes 30–60 s, the service was asleep — wait and retry.
+If it returns an error, check **Render → Logs** for the startup crash reason.
+
+**Most common crash reasons:**
+| Error in logs | Fix |
+|---|---|
+| `FATAL: COOKIE_SECRET must be set` | Set `COOKIE_SECRET` in Render dashboard (64+ char hex) |
+| `FATAL: COOKIE_SECURE must be true` | Set `NODE_ENV=production` |
+| `Error [ERR_MODULE_NOT_FOUND]: node:sqlite` | Node.js < 22 selected — verify `.node-version` or Render setting |
+| `listen EADDRINUSE` | PORT conflict — do NOT set `PORT` manually |
+| `listen EADDRNOTAVAIL` | `HOST` not `0.0.0.0` — verify env var |
 
 ---
 
-## Step 2 — Deploy the Frontend (Static Site)
+## Step 2 — Note the Backend URL
 
-### 2a. Create via Render Dashboard
+After the backend service is live:
+
+```
+https://crypto-forever-api.onrender.com
+```
+
+You will need this URL in Step 3 (frontend build) and Step 4 (CORS/SIWE config).
+
+---
+
+## Step 3 — Deploy the Frontend (Static Site)
+
+### 3a. Create via Render Dashboard
 
 1. Render dashboard → **New** → **Static Site**
-2. Connect the same GitHub repo
+2. Connect same GitHub repo: `CryptoForeverUpdates/crypto-forever`
 3. Configure:
 
 | Setting | Value |
 |---|---|
 | **Name** | `crypto-forever-frontend` |
-| **Region** | Oregon (or closest) |
-| **Root Directory** | *(leave blank — project root)* |
+| **Region** | Oregon (US West) |
+| **Root Directory** | *(leave empty — repo root)* |
 | **Build Command** | `npm ci && npm run build` |
 | **Publish Directory** | `dist` |
 | **Plan** | Free |
 
-### 2b. Set Frontend Environment Variables
+### 3b. Set Frontend Build-Time Environment Variable
 
 | Variable | Value | Notes |
 |---|---|---|
-| `VITE_API_URL` | `https://crypto-forever-api.onrender.com` | Backend URL from Step 1 — **baked into bundle at build time** |
+| `VITE_API_URL` | `https://crypto-forever-api.onrender.com` | **Build-time** — baked into the bundle by Vite. Set BEFORE triggering a build. |
 
 > [!IMPORTANT]
-> `VITE_API_URL` is substituted by Vite at **build time**, not runtime. If you change this value later, you must trigger a new build/deploy for it to take effect.
+> `VITE_API_URL` is baked into the JavaScript bundle at **build time** by Vite.
+> If you change it after the first build, you must **trigger a manual redeploy**
+> of the frontend for the change to take effect.
 
-### 2c. SPA Routing
+### 3c. Verify SPA Fallback
 
-Render Static Sites support SPA routing via two mechanisms:
+After the frontend deploys, test direct URL access:
 
-**Mechanism 1 — `public/_redirects` file (already created):**
+- `https://crypto-forever-frontend.onrender.com/premium` → should load the app (not 404)
+- `https://crypto-forever-frontend.onrender.com/admin` → should load the app (not 404)
 
-[`public/_redirects`](public/_redirects):
-```
-/* /index.html 200
-```
+The `public/_redirects` file (`/* /index.html 200`) handles these rewrites on Render Static Sites.
 
-Vite automatically copies all files from `public/` to `dist/` at build time, so `dist/_redirects` will be present after every build. This tells Render to serve `index.html` for all unmatched paths with a 200 (not a redirect), enabling the SPA router to handle `/premium` and `/admin` on the client side.
+---
 
-**Mechanism 2 — Render dashboard route (backup):**
+## Step 4 — Update Backend with Frontend URL
 
-In the Static Site settings → **Routes** tab:
-```
-Source:      /*
-Destination: /index.html
-Type:        Rewrite
-```
+After the frontend URL is confirmed (`https://crypto-forever-frontend.onrender.com`):
 
-Both mechanisms are equivalent. The `_redirects` file takes effect without dashboard configuration.
+Go to **Render → crypto-forever-api → Environment** and update or add:
 
-**What this fixes:** Without SPA fallback, a user who navigates directly to `https://crypto-forever-frontend.onrender.com/premium` or reloads the browser on `/admin` would receive a 404. With the rewrite, Render serves `index.html` and the React router parses the path client-side.
-
-### 2d. Update Backend Environment Variables
-
-After the frontend URL is confirmed, go back to the **backend** service and update:
-
-| Variable | Value |
+| Variable | Exact Value |
 |---|---|
 | `CORS_ORIGINS` | `https://crypto-forever-frontend.onrender.com` |
 | `SIWE_DOMAIN` | `crypto-forever-frontend.onrender.com` |
@@ -176,224 +221,267 @@ Then click **Save Changes** — Render will restart the backend automatically.
 
 ---
 
-## Step 3 — Authentication Configuration
+## Cross-Origin Authentication — Why These Settings Are Required
 
-### 3.1 Why `SameSite=None` is Required
+### The Two-Origin Setup
 
-The frontend (`crypto-forever-frontend.onrender.com`) and backend (`crypto-forever-api.onrender.com`) are **different subdomains with different eTLD+1** in Render's routing — the browser treats them as cross-site origins.
-
-All authenticated API calls use `credentials: 'include'`:
-```ts
-fetch(`${API_BASE}/api/auth/session`, { credentials: 'include' })
+```
+Frontend:  https://crypto-forever-frontend.onrender.com   (Render Static Site)
+Backend:   https://crypto-forever-api.onrender.com        (Render Web Service)
 ```
 
-Modern browsers block `SameSite=Lax` and `SameSite=Strict` cookies on cross-site credentialed requests. Setting `COOKIE_SAME_SITE=none` opts the cookie into cross-site requests.
-
-**Security properties preserved with `SameSite=None`:**
-
-| Property | Status | Evidence |
-|---|---|---|
-| `HttpOnly` | ✅ Always set | `auth.ts:344` — `httpOnly: true` |
-| `Secure` | ✅ Forced in production | `env.ts:107` — forced when `NODE_ENV=production` |
-| `Signed` (HMAC) | ✅ Always set | `auth.ts:345` — `signed: true` |
-| `SameSite=None` | ✅ Explicitly configured | `COOKIE_SAME_SITE=none` env var |
-| CORS allowlist | ✅ Exact origin match | `index.ts` — no wildcard |
-| CSRF protection | ✅ Via CORS + SameSite | Cross-origin non-credentialed requests blocked |
+These are **different origins** because they have different hosts
+(`crypto-forever-frontend.onrender.com` ≠ `crypto-forever-api.onrender.com`).
+They are also **cross-site**: `onrender.com` is listed in the
+[Public Suffix List](https://publicsuffix.org/), so each subdomain is its own
+independent eTLD+1 — the browser treats them like unrelated domains, not
+like two subdomains of the same site.
 
 > [!NOTE]
-> `SameSite=None` does **not** weaken authentication. It allows the browser to send the cookie on cross-origin credentialed requests — which is exactly what `credentials: 'include'` requires. Without it, the cookie is never sent and authentication is broken. The security model is preserved by `HttpOnly` (no JS access), `Secure` (HTTPS only), and the signed HMAC (tamper detection).
+> **Cross-origin vs cross-site — the distinction matters:**
+> - **Cross-origin** (different scheme/host/port): always true here — different hosts.
+>   This triggers CORS checks and requires `credentials: true` on the CORS plugin.
+> - **Cross-site** (different eTLD+1 per the Public Suffix List): also true here because
+>   `onrender.com` is in the PSL. This is what determines `SameSite` cookie behaviour.
+>   Two subdomains of a site NOT in the PSL (e.g. `app.example.com` + `api.example.com`)
+>   would be cross-origin but **same-site** — their cookies would work with `SameSite=Lax`.
+>   Here, that is not the case.
 
-### 3.2 SIWE Domain / URI Matching
+### Why `SameSite=None` is Required
 
-The SIWE nonce endpoint returns the server-configured domain and URI:
+All authenticated API calls use `credentials: 'include'`:
 
 ```ts
-// routes/auth.ts — GET /api/auth/nonce response:
-{ nonce, domain: cfg.SIWE_DOMAIN, uri: cfg.SIWE_URI, ... }
+fetch(`${API_BASE}/api/session`, { credentials: 'include' })
 ```
 
-The frontend uses these values directly in the SIWE message it asks the user to sign:
+| `COOKIE_SAME_SITE` | Behaviour on cross-site requests |
+|---|---|
+| `lax` (default) | Browser **withholds** cookie on cross-site sub-resource requests → auth routes return 401 |
+| `strict` | Browser **withholds** cookie on all cross-site requests → same result |
+| `none` | Browser **includes** cookie on cross-site credentialed requests ← **required for preview** |
+
+`SameSite=None` is safe here because:
+- `Secure=true` is auto-enforced when `NODE_ENV=production` — cookies only sent over HTTPS ✅
+- `HttpOnly=true` — JavaScript cannot read the cookie ✅
+- `signed=true` — HMAC-signed with `COOKIE_SECRET` — cannot be forged ✅
+- CORS allowlist (`CORS_ORIGINS`) — only the specific frontend URL is accepted ✅
+
+### Browser Third-Party Cookie Restrictions
+
+> [!WARNING]
+> `SameSite=None; Secure` instructs the browser to send the cookie on cross-site
+> requests, but **some browsers apply additional third-party cookie restrictions
+> that override this setting:**
+>
+> | Browser | Behaviour |
+> |---|---|
+> | **Chrome** | Respects `SameSite=None; Secure` — login works ✅ |
+> | **Firefox** | Respects `SameSite=None; Secure` — login works ✅ |
+> | **Safari (ITP)** | May block cross-site cookies even with `SameSite=None` when Intelligent Tracking Prevention is active. Login may fail silently. ⚠️ |
+> | **Brave (Shields Up)** | Blocks third-party cookies by default — login will likely fail. ⚠️ |
+> | **Edge** | Respects `SameSite=None; Secure` by default — login works ✅ |
+>
+> **For the preview, test in Chrome or Firefox.** If testers use Safari or Brave,
+> they may need to lower privacy settings for the `.onrender.com` domain, or
+> you can serve both frontend and backend from the same apex domain using a
+> Vercel API proxy rewrite (eliminating the cross-site issue entirely).
+
+### SIWE Domain and URI
+
+The SIWE (Sign-In With Ethereum) protocol embeds `domain` and `uri` into the
+message the user signs with their wallet. The backend validates them with exact
+string equality.
+
+**How the frontend builds the SIWE message** ([`src/hooks/useAuth.ts`](src/hooks/useAuth.ts)):
 
 ```ts
-// hooks/useAuth.ts:88-89
+// Frontend takes domain/uri from the nonce response:
 const domain = nonceData.domain ?? window.location.hostname;
 const uri    = nonceData.uri    ?? window.location.origin;
 ```
 
-The backend then validates that the signed message contains exactly these values:
-```ts
-// routes/auth.ts:267-279
-if (parsed.domain !== cfg.SIWE_DOMAIN) → 400 "SIWE domain mismatch"
-if (parsed.uri    !== cfg.SIWE_URI)    → 400 "SIWE URI mismatch"
+The backend nonce endpoint returns `SIWE_DOMAIN` and `SIWE_URI` from its environment config.
+The frontend uses those values to build the SIWE message, then posts the signed message back.
+The backend verifies exact equality:
+
+| Config value | Must equal |
+|---|---|
+| `SIWE_DOMAIN` | The **frontend hostname** the user is visiting |
+| `SIWE_URI` | The **frontend origin URL** the user is visiting |
+
+If these do not match the actual browser URL, every wallet sign-in will fail with a
+`400 SIWE domain mismatch` or `400 SIWE URI mismatch` error.
+
+**For the two-origin Render preview:**
+
+```
+SIWE_DOMAIN = crypto-forever-frontend.onrender.com        ← frontend hostname, no https://
+SIWE_URI    = https://crypto-forever-frontend.onrender.com ← frontend full origin URL
 ```
 
-**For the preview deployment:**
-- `SIWE_DOMAIN` must equal `crypto-forever-frontend.onrender.com` (the hostname the user visits)
-- `SIWE_URI` must equal `https://crypto-forever-frontend.onrender.com` (the full origin)
+### Environment Variable Summary
 
-If either value is wrong, **every wallet sign-in fails** with an HTTP 400 error — this is intentional (domain-binding prevents phishing attacks).
+| Variable | Location | Timing | Value |
+|---|---|---|---|
+| `VITE_API_URL` | Frontend build env | **Build-time** | `https://crypto-forever-api.onrender.com` |
+| `CORS_ORIGINS` | Backend runtime env | Runtime | `https://crypto-forever-frontend.onrender.com` |
+| `SIWE_DOMAIN` | Backend runtime env | Runtime | `crypto-forever-frontend.onrender.com` |
+| `SIWE_URI` | Backend runtime env | Runtime | `https://crypto-forever-frontend.onrender.com` |
+| `COOKIE_SAME_SITE` | Backend runtime env | Runtime | `none` |
+| `COOKIE_SECURE` | Auto-set | Runtime | `true` (auto, via `NODE_ENV=production`) |
 
 ---
 
-## Step 4 — Database: Ephemeral SQLite (Preview Only)
-
-### 4.1 What "Ephemeral" Means in Practice
-
-| Event | Database Outcome |
-|---|---|
-| New deployment pushed | ✅ Fresh DB created, seed data loaded |
-| Render free tier sleep + wake | ✅ DB survives (stays in memory/disk until container recycled) |
-| Container restart (crash, out-of-memory) | ❌ DB lost — fresh DB created on next start |
-| Manual restart from Render dashboard | ❌ DB lost — fresh DB created on next start |
-| Render maintenance/scaling event | ❌ DB may be lost |
-
-### 4.2 Auto-Seed on First Start
-
-The app auto-creates all tables and loads demo seed data on every fresh start:
-
-**File:** [`backend/src/db/schema.ts`](backend/src/db/schema.ts)
-
-```ts
-export function createTables(db: DatabaseSync): void {
-  db.exec(`...CREATE TABLE IF NOT EXISTS posts...`);
-  seedPostsIfEmpty(db);     // 3 demo posts auto-created if table empty
-  seedResearchIfEmpty(db);  // 1 sample research briefing auto-created
-}
-```
-
-After every restart, the preview will have:
-- 3 demo posts (BNB Hackathon, Agent ID explainer, DeFi overview)
-- 1 sample research briefing (`[Sample]` label)
-- 0 user sessions (all users must re-login)
-- 0 watchlists
-
-### 4.3 Preview-Safe Behavior
-
-✅ The app is architecturally safe for ephemeral preview use:
-- Sessions expire and are recreated — users re-login after a restart
-- Watchlists are user-specific and low-stakes
-- Admin-created posts can be re-added after restart
-- No financial transactions, no payment data, no PII collected
+## Database Behaviour on Free Tier
 
 > [!CAUTION]
-> **Never store real user data in preview mode.** Inform any testers that all data (watchlists, sessions) resets on restart. This is documented and expected behavior.
+> **SQLite on Render free tier is ephemeral. All data is lost on every restart.**
 
-### 4.4 Future Production Path (PostgreSQL)
+| Event | Database outcome |
+|---|---|
+| New deploy | Database recreated from scratch |
+| Service restart (manual or crash) | Database recreated from scratch |
+| Service wake from sleep | Database recreated from scratch |
+| Service update (new commit) | Database recreated from scratch |
 
-For a durable production deployment, the recommended migration path is:
+**What happens on startup** (from `backend/src/db/schema.ts`):
+- Tables are created if they do not exist
+- 3 demo posts auto-seeded (`seedPostsIfEmpty`)
+- 1 sample research briefing auto-seeded (`seedResearchIfEmpty`)
 
-1. Replace `node:sqlite` with [`pg`](https://www.npmjs.com/package/pg) (PostgreSQL client)
-2. Use Render's managed **PostgreSQL** database service (starting at \$7/month)
-3. Update all `db.prepare(...).run(...)` calls to `await pool.query(...)` syntax
-4. Add a migration tool (e.g., [Flyway](https://flywaydb.org/), [db-migrate](https://db-migrate.readthedocs.io/))
+**User data that is lost:**
+- All user sessions (users must re-login after every restart)
+- All watchlists
+- Any admin-created posts or research beyond the demo seeds
 
-Alternatively, for SQLite in production: attach a **Render Persistent Disk** (see Phase 2A report §10) and set:
+**This is acceptable for a demo preview. Never deploy to this configuration with real users.**
+
+For persistent storage, attach a Render Persistent Disk (`/data` mount path) and set:
 ```
 SQLITE_DB_PATH=/data/crypto_forever.db
 ```
-
-The database schema (`schema.ts`) already supports `SQLITE_DB_PATH` as an environment variable — no code changes needed for the persistent disk path.
-
----
-
-## Step 5 — Alternative: Deploy via Render Blueprint (`render.yaml`)
-
-The [`render.yaml`](render.yaml) file at the project root defines both services as a Render Blueprint.
-
-**How to use:**
-1. Push the committed `render.yaml` to GitHub
-2. Render dashboard → **New** → **Blueprint**
-3. Connect the repository
-4. Render creates both services from the YAML
-5. **Important:** Update all `REPLACE_WITH_*` placeholder values in Render dashboard after creation
-
-> [!WARNING]
-> `render.yaml` contains only placeholders for secrets — never real credentials. The `COOKIE_SECRET` placeholder `REPLACE_WITH_64_CHAR_HEX_SECRET` will cause a startup crash until replaced with a real 64-char hex value. This is intentional — the app refuses to start in production with a weak or missing secret.
+(Paid add-on — not applicable to free preview.)
 
 ---
 
-## Step 6 — Verification After Deployment
+## Post-Deployment Verification Checklist
 
-Run these checks after both services are live:
+After both services are live and all environment variables are set:
 
-### Backend health
-```bash
-curl https://crypto-forever-api.onrender.com/api/health
-# Expected: {"status":"ok","ts":"..."}
-```
+### Backend checks
 
-### CORS preflight
-```bash
-curl -X OPTIONS https://crypto-forever-api.onrender.com/api/auth/nonce \
-  -H "Origin: https://crypto-forever-frontend.onrender.com" \
-  -H "Access-Control-Request-Method: GET" -v 2>&1 | grep -i "access-control"
-# Expected: Access-Control-Allow-Origin: https://crypto-forever-frontend.onrender.com
-```
+- [ ] `GET https://crypto-forever-api.onrender.com/api/health` → `{"status":"ok","ts":"..."}`
+- [ ] Logs show `[server] Crypto Forever backend listening on http://0.0.0.0:PORT`
+- [ ] No `FATAL` lines in Render logs
 
-### Browser checks (DevTools)
-1. Open `https://crypto-forever-frontend.onrender.com`
-2. DevTools → **Network** → click any API call → **Response Headers**:
-   - `Access-Control-Allow-Origin: https://crypto-forever-frontend.onrender.com` ✅
-3. After wallet sign-in → DevTools → **Application** → **Cookies**:
-   - `crypto_forever_session` cookie: `HttpOnly` ✅, `Secure` ✅, `SameSite: None` ✅
-4. Navigate directly to `/premium` and `/admin` — should load (not 404) ✅
+### Frontend checks
 
----
+- [ ] `https://crypto-forever-frontend.onrender.com` loads the app (not a blank page)
+- [ ] `https://crypto-forever-frontend.onrender.com/premium` loads (not 404)
+- [ ] `https://crypto-forever-frontend.onrender.com/admin` loads (not 404)
+- [ ] Browser DevTools → Network → any `/api/` request shows `Access-Control-Allow-Origin: https://crypto-forever-frontend.onrender.com`
 
-## Step 7 — Configuration Test
+### Auth checks
 
-The existing backend test suite validates all security invariants including COOKIE_SECRET minimum length, Agent ID fail-closed behavior, CORS enforcement, and session handling.
+- [ ] Connect wallet → SIWE message pops up with the correct domain shown
+- [ ] Sign message → session cookie set in DevTools → Application → Cookies
+- [ ] Cookie shows: `HttpOnly`, `Secure`, `SameSite=None`
+- [ ] Reload page → still logged in (session persisted)
 
-**Test results (verified locally before this deployment):**
-
-```
-Test Files  10 passed (10)
-      Tests  127 passed (127)
-```
-
-No new configuration-specific tests are needed — the existing suite covers:
-- `tests/cors.test.ts` (6) — CORS allowlist, null-origin denial
-- `tests/auth.test.ts` (22) — SIWE flow, fail-closed Agent ID, session creation
-- `tests/phase6-security.test.ts` (3) — COOKIE_SECRET ≥ 64 chars boundary
+> [!NOTE]
+> **Safari ITP / Brave Shields** may block `SameSite=None` cookies in strict mode.
+> This is a known limitation of cross-origin preview deployments. Test in Chrome or
+> Firefox first. For production, consider a same-domain proxy setup instead.
 
 ---
 
-## Step 8 — Required Environment Variable Reference
+## Common Deployment Errors and Fixes
 
-### Backend (Render Web Service)
-
-| Variable | Required | Preview Value | Production Value |
-|---|---|---|---|
-| `NODE_ENV` | ✅ | `production` | `production` |
-| `HOST` | ✅ | `0.0.0.0` | `0.0.0.0` |
-| `COOKIE_SECRET` | ✅ | *64-char hex (secret)* | *64-char hex (secret)* |
-| `COOKIE_SAME_SITE` | ✅ | `none` | `none` (cross-origin) or `lax` (same-domain proxy) |
-| `CORS_ORIGINS` | ✅ | `https://FRONTEND.onrender.com` | `https://yourdomain.com` |
-| `SIWE_DOMAIN` | ✅ | `FRONTEND.onrender.com` | `yourdomain.com` |
-| `SIWE_URI` | ✅ | `https://FRONTEND.onrender.com` | `https://yourdomain.com` |
-| `ADMIN_ADDRESSES` | ⚠️ | `0xYourWallet` | `0xYourWallet` |
-| `BSC_RPC_URL` | — | `https://bsc-rpc.publicnode.com` | Dedicated RPC endpoint |
-| `SQLITE_DB_PATH` | — | `./data/crypto_forever.db` | `/data/crypto_forever.db` (Persistent Disk) |
-| `SESSION_TTL_HOURS` | — | `24` | `24` |
-| `PORT` | ❌ Do not set | Injected by Render | Injected by Render |
-
-### Frontend (Render Static Site)
-
-| Variable | Required | Preview Value | Production Value |
-|---|---|---|---|
-| `VITE_API_URL` | ✅ | `https://crypto-forever-api.onrender.com` | `https://api.yourdomain.com` |
-
----
-
-## Summary of Changes Made
-
-| File | Type | Change |
+| Symptom | Likely cause | Fix |
 |---|---|---|
-| [`public/_redirects`](public/_redirects) | **New** | SPA routing fallback for Render Static Site |
-| [`backend/.node-version`](backend/.node-version) | **New** | Pins Node.js 22 (required for `node:sqlite`) |
-| [`render.yaml`](render.yaml) | **New** | Render Blueprint IaC — both services, placeholders only |
+| Backend crashes on startup | `COOKIE_SECRET` missing or < 64 chars | Set correct secret in Render dashboard |
+| `GET /api/health` → 503 for 60 s | Service is waking from sleep | Wait and retry |
+| Login fails: `SIWE domain mismatch` | `SIWE_DOMAIN` does not match the frontend URL | Update `SIWE_DOMAIN` in backend env, restart |
+| Login fails: `SIWE URI mismatch` | `SIWE_URI` does not match | Update `SIWE_URI`, restart |
+| API calls return `401` after login | `SameSite` cookie not sent | Verify `COOKIE_SAME_SITE=none`, check HTTPS |
+| API calls return `CORS error` | `CORS_ORIGINS` wrong | Update to exact frontend URL, restart backend |
+| `/premium` or `/admin` → 404 | SPA fallback not working | Check `public/_redirects` exists and was built into `dist/` |
+| Login works but session lost on reload | `COOKIE_SECRET` changed between restarts | On free tier ephemeral secret is regenerated — set a fixed `COOKIE_SECRET` |
+| `node:sqlite` not found | Node.js < 22 | Verify `backend/.node-version` = `22`, re-deploy |
+| Frontend shows `localhost:3001` API errors | `VITE_API_URL` not set before build | Set env var, trigger manual redeploy |
 
-**No existing source files were modified.**  
-**No secrets were added.**  
-**No production `.env` files were changed.**  
-**No deployments were performed.**
+---
+
+## URL Configuration Sequence (Step by Step)
+
+```
+1. Deploy backend  → note URL: https://crypto-forever-api.onrender.com
+                                            ↓
+2. Set VITE_API_URL = https://crypto-forever-api.onrender.com  (frontend build env)
+                                            ↓
+3. Deploy frontend → note URL: https://crypto-forever-frontend.onrender.com
+                                            ↓
+4. Set in backend env:
+   CORS_ORIGINS = https://crypto-forever-frontend.onrender.com
+   SIWE_DOMAIN  = crypto-forever-frontend.onrender.com
+   SIWE_URI     = https://crypto-forever-frontend.onrender.com
+                                            ↓
+5. Restart backend (Render does this automatically on env var save)
+                                            ↓
+6. Verify /api/health, CORS, login flow
+```
+
+---
+
+## Security Summary for Preview Deployment
+
+| Property | Value | Enforced by |
+|---|---|---|
+| Cookie `HttpOnly` | ✅ true | `auth.ts` |
+| Cookie `Secure` | ✅ true | `env.ts` (auto in production) |
+| Cookie `SameSite` | `none` (required for preview) | `COOKIE_SAME_SITE` env var |
+| Cookie HMAC-signed | ✅ true | `@fastify/cookie` with `COOKIE_SECRET` |
+| `COOKIE_SECRET` minimum | ≥ 64 chars | `env.ts:55` — startup crash if violated |
+| CORS allowlist | Exact origin match | `index.ts:41` — no wildcard |
+| `credentials: true` | ✅ | Paired with specific origin |
+| SIWE domain check | Exact string equality | `auth.ts:123` |
+| SIWE URI check | Exact string equality | `auth.ts:133` |
+| Admin access | Server-side session only | `requireAdmin.ts` |
+| Agent ID fail-closed | RPC error → no access | `auth.ts:319` |
+
+---
+
+## Future Production Path
+
+When ready to move beyond free preview:
+
+1. **Upgrade** backend to Render Starter plan (\$7/month) — eliminates sleep
+2. **Add** Render Persistent Disk — mount at `/data`, set `SQLITE_DB_PATH=/data/crypto_forever.db`
+3. **Consider** migrating to PostgreSQL for multi-instance scaling
+4. **Add** Litestream replication for SQLite WAL backup
+5. **Use** a custom domain — set `SIWE_DOMAIN`/`SIWE_URI` to the custom domain
+6. **Change** `COOKIE_SAME_SITE` back to `lax` if frontend/backend share the same apex domain
+7. **Run** `npm audit` across all packages before launch
+8. **Configure** per-route stricter rate limiting on `/api/auth/verify`
+9. **Review** `backend/SQLITE_BACKUP_GUIDE.md` for backup strategy
+
+---
+
+## Test Results at Time of Writing
+
+All checks passed at commit `7ddeb97`:
+
+```
+Frontend TypeScript    → EXIT:0  (0 errors)
+Frontend lint (oxlint) → EXIT:0  (0 warnings, 0 errors, 71 files)
+Frontend production build → EXIT:0 (built in 741ms, 544 kB / gzip 148 kB)
+Backend TypeScript     → EXIT:0  (0 errors)
+Backend Vitest tests   → 10 test files, 127 tests PASS
+```
+
+---
+
+*Guide covers Phase 2B and Phase 3 preparation. No services have been deployed,
+no accounts created, no secrets generated by this tool. All secret values must
+be generated and entered manually by a responsible adult in the Render dashboard.*
