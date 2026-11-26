@@ -1,0 +1,126 @@
+# render.yaml — Render Blueprint for Crypto Forever
+# https://render.com/docs/blueprint-spec
+#
+# PREVIEW CONFIGURATION — Ephemeral SQLite, no persistent disk.
+# Data resets on every deploy/restart. For demo/preview use only.
+# See RENDER_PREVIEW_DEPLOYMENT.md for full setup instructions.
+#
+# HOW TO USE:
+#   1. Push this file to the GitHub repository.
+#   2. In Render dashboard → New → Blueprint → connect the repo.
+#   3. Render will create both services automatically.
+#   4. Set the SECRET environment variables marked below in the Render dashboard.
+#      (Do not put real secrets in this file — it is committed to source control.)
+#   5. After both services are created, note the frontend URL and update:
+#      VITE_API_URL, CORS_ORIGINS, SIWE_DOMAIN, SIWE_URI accordingly.
+
+services:
+  # ─── Backend: Fastify + Node.js + SQLite ──────────────────────────────────
+  - type: web
+    name: crypto-forever-api
+    runtime: node
+    region: oregon     # choose the region closest to your users
+    plan: free         # WARNING: free tier sleeps after 15 min inactivity
+                       # Upgrade to 'starter' for production (no sleep, $7/month)
+    rootDir: backend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+
+      - key: HOST
+        value: 0.0.0.0   # Required: Render routes traffic to 0.0.0.0, not 127.0.0.1
+
+      # PORT is injected automatically by Render — do not set manually.
+
+      # ── Cookie & Session ───────────────────────────────────────────────────
+      - key: COOKIE_SECRET
+        # REQUIRED: Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+        # Set this in Render dashboard → Environment → Add Secret File or Secret Var.
+        # Minimum 64 characters. The app will crash on startup if missing or too short.
+        value: REPLACE_WITH_64_CHAR_HEX_SECRET   # ← PLACEHOLDER — set real value in Render dashboard
+
+      - key: COOKIE_SAME_SITE
+        # REQUIRED for cross-origin preview: frontend (.onrender.com) and backend (.onrender.com)
+        # are different subdomains/origins. SameSite=None is required for cookies to be sent.
+        # SameSite=None is safe here because Secure=true is auto-enforced by NODE_ENV=production.
+        value: none
+
+      - key: SESSION_TTL_HOURS
+        value: "24"
+
+      # ── CORS & SIWE ────────────────────────────────────────────────────────
+      # These four values depend on your Render-assigned frontend URL.
+      # Update them AFTER the frontend Static Site is created.
+      - key: CORS_ORIGINS
+        # Format: https://FRONTEND-SERVICE-NAME.onrender.com
+        value: REPLACE_WITH_FRONTEND_URL   # ← PLACEHOLDER
+
+      - key: SIWE_DOMAIN
+        # Hostname only (no https://, no trailing slash)
+        # Example: crypto-forever-frontend.onrender.com
+        value: REPLACE_WITH_FRONTEND_HOSTNAME   # ← PLACEHOLDER
+
+      - key: SIWE_URI
+        # Full origin URL of the frontend
+        # Example: https://crypto-forever-frontend.onrender.com
+        value: REPLACE_WITH_FRONTEND_URL   # ← PLACEHOLDER
+
+      # ── Admin ──────────────────────────────────────────────────────────────
+      - key: ADMIN_ADDRESSES
+        # Comma-separated lowercase wallet addresses for admin access.
+        # Example: 0xabc123...,0xdef456...
+        # Leave empty to disable admin panel (admin routes return 403).
+        value: ""   # ← PLACEHOLDER — set your wallet address(es)
+
+      # ── BNB Chain RPC ──────────────────────────────────────────────────────
+      - key: BSC_RPC_URL
+        value: https://bsc-rpc.publicnode.com   # Free public RPC, no key required
+
+      - key: AGENT_ID_REGISTRY_ADDRESS
+        value: "0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F"
+
+      # ── SQLite (Preview: ephemeral) ────────────────────────────────────────
+      # For preview: database lives in the container filesystem — data is lost on restart.
+      # For production: attach a Render Persistent Disk and set:
+      #   SQLITE_DB_PATH: /data/crypto_forever.db
+      - key: SQLITE_DB_PATH
+        value: ./data/crypto_forever.db   # Ephemeral — resets on every deploy/restart
+
+  # ─── Frontend: React + Vite Static Site ───────────────────────────────────
+  - type: web
+    name: crypto-forever-frontend
+    runtime: static
+    region: oregon
+    plan: free         # Static sites are free on all Render plans
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    pullRequestPreviewsEnabled: false
+    headers:
+      # Security headers for the static frontend
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=()"
+    routes:
+      # SPA fallback: all unmatched paths serve index.html (200, not redirect)
+      # Handles /premium and /admin direct URL access and browser refresh.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        # Set to the backend web service URL after it is created.
+        # Example: https://crypto-forever-api.onrender.com
+        # This is baked into the frontend bundle at build time by Vite.
+        value: REPLACE_WITH_BACKEND_URL   # ← PLACEHOLDER

@@ -96,7 +96,9 @@ export function loadEnv(): AppConfig {
     SIWE_DOMAIN: process.env['SIWE_DOMAIN'] ?? 'localhost',
     SIWE_URI: process.env['SIWE_URI'] ?? 'http://localhost:5173',
     SIWE_CHAIN_ID: Number(process.env['SIWE_CHAIN_ID'] ?? 56),
-    BSC_RPC_URL: process.env['BSC_RPC_URL'] ?? 'https://bsc-dataseed.binance.org',
+    // bsc-dataseed.binance.org does not support eth_getLogs; publicnode is used as the
+    // default public fallback. Set BSC_RPC_URL in the environment to override.
+    BSC_RPC_URL: process.env['BSC_RPC_URL'] ?? 'https://bsc-rpc.publicnode.com',
     AGENT_ID_REGISTRY_ADDRESS: registryAddress,
     PARTICIPATING_CONTRACTS: participatingContracts,
     AGENT_ID_ACTIVITY_LOOKBACK_BLOCKS: lookbackBlocks,
