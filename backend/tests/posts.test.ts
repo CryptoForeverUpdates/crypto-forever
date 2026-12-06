@@ -182,7 +182,7 @@ describe('GET /api/posts (public)', () => {
     await app.inject({
       method: 'POST',
       url: '/api/admin/posts',
-      payload: { title: 'TOP SECRET DRAFT', category: 'Research', status: 'draft' },
+      payload: { title: 'TOP SECRET DRAFT', category: 'Event', status: 'draft' },
       cookies: { [cookieName]: cookieValue },
     });
 
@@ -399,6 +399,152 @@ describe('Admin post management', () => {
     expect(res.statusCode).toBe(400);
     await app.close();
   });
+
+  it('allows editing a Telegram post without changing its /api/media/telegram/:fileId image', async () => {
+    const { processTelegramWebhookUpdate } = await import('../src/services/telegramCms.js');
+    const app = await buildApp();
+    const { cookieName, cookieValue } = await signIn(app, ADMIN_ADDRESS, 'admin');
+
+    const tgResult = processTelegramWebhookUpdate(
+      {
+        update_id: 9001,
+        channel_post: {
+          message_id: 42,
+          chat: { id: -1001234567890, type: 'channel', title: 'Crypto Forever' },
+          date: 1_765_000_000,
+          caption: 'Telegram Media Update\nBody line here',
+          photo: [{ file_id: 'AgACAgIAAxkBAAIB_TelegramMedia_01', width: 800, height: 600, file_size: 12_000 }],
+        },
+      },
+      '-1001234567890',
+    );
+    expect(tgResult.ok).toBe(true);
+    if (!tgResult.ok || !tgResult.postId) throw new Error('Expected created Telegram post');
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/posts/${tgResult.postId}`,
+      payload: {
+        title: 'Edited Telegram Headline',
+        category: 'News',
+        summary: 'Edited summary',
+        content: 'Edited body',
+        image_url: '/api/media/telegram/AgACAgIAAxkBAAIB_TelegramMedia_01',
+        status: 'published',
+      },
+      cookies: { [cookieName]: cookieValue },
+    });
+
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json().post.title).toBe('Edited Telegram Headline');
+    expect(patchRes.json().post.image_url).toBe('/api/media/telegram/AgACAgIAAxkBAAIB_TelegramMedia_01');
+    await app.close();
+  });
+
+  it('allows editing a Telegram post with a valid HTTPS replacement image URL', async () => {
+    const { processTelegramWebhookUpdate } = await import('../src/services/telegramCms.js');
+    const app = await buildApp();
+    const { cookieName, cookieValue } = await signIn(app, ADMIN_ADDRESS, 'admin');
+
+    const tgResult = processTelegramWebhookUpdate(
+      {
+        update_id: 9002,
+        channel_post: {
+          message_id: 43,
+          chat: { id: -1001234567890, type: 'channel', title: 'Crypto Forever' },
+          date: 1_765_000_010,
+          caption: 'Telegram Media Replace Test',
+          photo: [{ file_id: 'AgACAgIAAxkBAAIB_TelegramMedia_02', width: 800, height: 600, file_size: 12_000 }],
+        },
+      },
+      '-1001234567890',
+    );
+    expect(tgResult.ok).toBe(true);
+    if (!tgResult.ok || !tgResult.postId) throw new Error('Expected created Telegram post');
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/posts/${tgResult.postId}`,
+      payload: {
+        image_url: 'https://cdn.example.com/replacement-cover.png',
+      },
+      cookies: { [cookieName]: cookieValue },
+    });
+
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json().post.image_url).toBe('https://cdn.example.com/replacement-cover.png');
+    await app.close();
+  });
+
+  it('rejects unsafe and arbitrary relative image URL formats with HTTP 400', async () => {
+    const app = await buildApp();
+    const { cookieName, cookieValue } = await signIn(app, ADMIN_ADDRESS, 'admin');
+
+    const invalidUrls = [
+      '/admin',
+      '/api/posts',
+      '//evil.example.com/img.png',
+      '/api/media/telegram/../../etc/passwd',
+      '/api/media/telegram/AgACAgIAAxkB?extra=1',
+      '/api/media/telegram/short',
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'data:image/png;base64,iVBORw0KGgo=',
+    ];
+
+    for (const badUrl of invalidUrls) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/admin/posts',
+        payload: {
+          title: 'Invalid Image Test',
+          category: 'News',
+          image_url: badUrl,
+          status: 'draft',
+        },
+        cookies: { [cookieName]: cookieValue },
+      });
+      expect(res.statusCode).toBe(400);
+    }
+    await app.close();
+  });
+
+  it('preserves existing Telegram image_url during unrelated PATCH metadata updates', async () => {
+    const { processTelegramWebhookUpdate } = await import('../src/services/telegramCms.js');
+    const app = await buildApp();
+    const { cookieName, cookieValue } = await signIn(app, ADMIN_ADDRESS, 'admin');
+
+    const tgResult = processTelegramWebhookUpdate(
+      {
+        update_id: 9003,
+        channel_post: {
+          message_id: 44,
+          chat: { id: -1001234567890, type: 'channel', title: 'Crypto Forever' },
+          date: 1_765_000_020,
+          caption: 'Telegram Media Preserve Test',
+          photo: [{ file_id: 'AgACAgIAAxkBAAIB_TelegramMedia_03', width: 800, height: 600, file_size: 12_000 }],
+        },
+      },
+      '-1001234567890',
+    );
+    expect(tgResult.ok).toBe(true);
+    if (!tgResult.ok || !tgResult.postId) throw new Error('Expected created Telegram post');
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/posts/${tgResult.postId}`,
+      payload: {
+        title: 'Title-Only Update',
+        summary: 'Summary-Only Update',
+      },
+      cookies: { [cookieName]: cookieValue },
+    });
+
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json().post.title).toBe('Title-Only Update');
+    expect(patchRes.json().post.image_url).toBe('/api/media/telegram/AgACAgIAAxkBAAIB_TelegramMedia_03');
+    await app.close();
+  });
 });
 
 // ─── Security: Premium Content Leak Tests ────────────────────────────────────
@@ -527,7 +673,7 @@ describe('Security: content leak prevention', () => {
       url: '/api/admin/posts',
       payload: {
         title: 'Secret Draft',
-        category: 'Research',
+        category: 'News',
         summary: `Summary: ${SECRET_CONTENT}`,
         content: `Body: ${SECRET_CONTENT}`,
         status: 'draft',

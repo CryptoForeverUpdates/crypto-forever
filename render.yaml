@@ -116,7 +116,7 @@ services:
         value: "camera=(), microphone=(), geolocation=()"
     routes:
       # SPA fallback: all unmatched paths serve index.html (200, not redirect)
-      # Handles /premium and /admin direct URL access and browser refresh.
+      # Handles /events-news, /about, and /admin direct URL access and browser refresh.
       - type: rewrite
         source: /*
         destination: /index.html

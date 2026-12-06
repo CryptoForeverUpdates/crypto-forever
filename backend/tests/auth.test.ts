@@ -677,4 +677,90 @@ describe('Security: Agent ID RPC fail-closed', () => {
 
     await app.close();
   });
+
+  it('Session created after RPC failure reports agentIdStatus="unavailable" on /api/auth/session', async () => {
+    const { verifyMessage } = await import('viem');
+    const { verifyAgentId } = await import('../src/services/agentIdVerifier.js');
+    vi.mocked(verifyMessage).mockResolvedValue(true);
+    vi.mocked(verifyAgentId).mockRejectedValue(new Error('RPC timeout'));
+
+    const app = await buildApp();
+    const nonce = await getNonce(app);
+    const message = buildSiweMsg(nonce);
+
+    const verifyRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/verify',
+      payload: { message, signature: '0xdeadbeef' },
+    });
+    expect(verifyRes.statusCode).toBe(200);
+    expect(verifyRes.json().agentIdStatus).toBe('unavailable');
+
+    const cookie = verifyRes.cookies[0]!;
+    const sessionRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/session',
+      cookies: { [cookie.name]: cookie.value },
+    });
+    expect(sessionRes.statusCode).toBe(200);
+    expect(sessionRes.json().agentIdHandle).toBeNull();
+    expect(sessionRes.json().agentIdStatus).toBe('unavailable');
+
+    await app.close();
+  });
+});
+
+describe('Security: Empty ADMIN_ADDRESSES allowlist denies all admin access', () => {
+  it('empty ADMIN_ADDRESSES sets isAdmin=false and blocks /api/admin/posts and /api/admin/agent-id-activity with 403', async () => {
+    _resetConfigForTest();
+    process.env['SIWE_DOMAIN'] = 'localhost';
+    process.env['SIWE_CHAIN_ID'] = '56';
+    process.env['ADMIN_ADDRESSES'] = '';
+    process.env['SESSION_TTL_HOURS'] = '24';
+    process.env['COOKIE_SECURE'] = 'false';
+    process.env['COOKIE_SAME_SITE'] = 'lax';
+
+    const { verifyMessage } = await import('viem');
+    const { verifyAgentId } = await import('../src/services/agentIdVerifier.js');
+    const { postsRoutes } = await import('../src/routes/posts.js');
+    const { adminActivityRoutes } = await import('../src/routes/adminActivity.js');
+
+    vi.mocked(verifyMessage).mockResolvedValue(true);
+    vi.mocked(verifyAgentId).mockResolvedValue({ hasAgentId: true, handle: 'admin.ai' });
+
+    const app = Fastify({ logger: false });
+    await app.register(fastifyCookie, { secret: 'test-cookie-secret-minimum-32-chars-long!' });
+    await app.register(authRoutes);
+    await app.register(postsRoutes);
+    await app.register(adminActivityRoutes);
+
+    const nonceRes = await app.inject({ method: 'GET', url: `/api/auth/nonce?address=${ADMIN_ADDRESS}` });
+    const nonce = nonceRes.json().nonce as string;
+    const message = buildSiweMessage({ nonce, address: ADMIN_ADDRESS });
+
+    const verifyRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/verify',
+      payload: { message, signature: '0xdeadbeef' },
+    });
+    expect(verifyRes.statusCode).toBe(200);
+    expect(verifyRes.json().isAdmin).toBe(false);
+
+    const cookie = verifyRes.cookies[0]!;
+    const postsRes = await app.inject({
+      method: 'GET',
+      url: '/api/admin/posts',
+      cookies: { [cookie.name]: cookie.value },
+    });
+    expect(postsRes.statusCode).toBe(403);
+
+    const activityRes = await app.inject({
+      method: 'GET',
+      url: '/api/admin/agent-id-activity',
+      cookies: { [cookie.name]: cookie.value },
+    });
+    expect(activityRes.statusCode).toBe(403);
+
+    await app.close();
+  });
 });

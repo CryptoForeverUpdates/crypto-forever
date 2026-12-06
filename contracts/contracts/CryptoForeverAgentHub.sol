@@ -22,8 +22,8 @@ import {IHandleRegistry} from "./interfaces/IHandleRegistry.sol";
 contract CryptoForeverAgentHub is Ownable2Step, Pausable {
     uint8 public constant MAX_WATCHLIST_SYMBOLS = 10;
     uint8 public constant MAX_SYMBOL_LENGTH = 12;
-    uint8 public constant CATEGORY_ALL_MASK = 0x07; // bit 0: Event, bit 1: News, bit 2: Research
-    uint8 public constant MAX_CATEGORY_ID = 2; // 0: Event, 1: News, 2: Research
+    uint8 public constant CATEGORY_ALL_MASK = 0x07; // bit 0: Event, bit 1: News, bit 2: Reserved
+    uint8 public constant MAX_CATEGORY_ID = 2; // 0: Event, 1: News, 2: Reserved
 
     struct MemberProfile {
         uint64 joinedAt;

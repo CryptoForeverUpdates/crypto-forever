@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Newspaper } from 'lucide-react';
-import { sanitizeImageUrl } from '../utils/urlSafety';
+import { isTelegramMediaPath, sanitizeImageUrl } from '../utils/urlSafety';
+
+const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3001';
 
 interface SafePostImageProps {
   src: string;
@@ -18,8 +20,9 @@ export function SafePostImage({
   onImageError,
 }: SafePostImageProps) {
   const safeSrc = sanitizeImageUrl(src);
+  const resolvedSrc = safeSrc && isTelegramMediaPath(safeSrc) ? `${API_BASE}${safeSrc}` : safeSrc;
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const showFallback = !safeSrc || failedSrc === safeSrc;
+  const showFallback = !resolvedSrc || failedSrc === resolvedSrc;
 
   if (showFallback) {
     return (
@@ -32,12 +35,12 @@ export function SafePostImage({
   return (
     <div className={containerClassName}>
       <img
-        key={safeSrc}
-        src={safeSrc}
+        key={resolvedSrc}
+        src={resolvedSrc}
         alt={alt}
         loading="lazy"
         onError={() => {
-          setFailedSrc(safeSrc);
+          setFailedSrc(resolvedSrc);
           onImageError?.();
         }}
         className="h-full w-full object-cover"

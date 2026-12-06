@@ -1,5 +1,8 @@
 ﻿# Crypto Forever — Real Browser QA Report
 
+> [!NOTE]
+> **Historical Snapshot (2026-11-26) — Superseded as of 2026-12-07:** Pre-dates removal of Demo Mode, Premium, and Research, and addition of About, Site Settings, and Telegram Channel CMS. See [README.md](README.md) and [docs/HACKATHON_READINESS.md](docs/HACKATHON_READINESS.md) for current repository status.
+
 **Date:** 2026-11-26
 **Target:** `http://localhost:5173` (frontend) · `http://127.0.0.1:3001` (backend)
 **Disclaimer:** This report reflects automated/manual browser checks and non-destructive API checks on local dev servers. **This project has NOT been independently security-audited and is NOT production-ready.**

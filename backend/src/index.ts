@@ -16,8 +16,9 @@ import { purgeExpiredSessions } from './services/sessionStore.js';
 import { authRoutes } from './routes/auth.js';
 import { postsRoutes } from './routes/posts.js';
 import { watchlistRoutes } from './routes/watchlist.js';
-import { researchRoutes } from './routes/research.js';
 import { adminActivityRoutes } from './routes/adminActivity.js';
+import { telegramRoutes } from './routes/telegram.js';
+import { settingsRoutes } from './routes/settings.js';
 
 async function buildApp() {
   const cfg = loadEnv();
@@ -66,8 +67,9 @@ async function buildApp() {
   await app.register(authRoutes);
   await app.register(postsRoutes);
   await app.register(watchlistRoutes);
-  await app.register(researchRoutes);
   await app.register(adminActivityRoutes);
+  await app.register(telegramRoutes);
+  await app.register(settingsRoutes);
 
   // ─── Health check ────────────────────────────────────────────────────────
 

@@ -2,11 +2,10 @@
  * tests/admin-persistence.test.ts
  *
  * Verifies:
- * 1. Admin can create, edit, publish, unpublish, and delete posts and research.
+ * 1. Admin can create, edit, publish, unpublish, and delete posts.
  * 2. Non-admin users receive HTTP 403 on admin APIs.
  * 3. Content remains saved in SQLite across DB close/reopen (backend restart).
  * 4. Published content appears on public endpoints; drafts remain hidden.
- * 5. Agent ID-gated research remains protected; public-configured research is accessible.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +16,6 @@ import Fastify from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import { authRoutes } from '../src/routes/auth.js';
 import { postsRoutes } from '../src/routes/posts.js';
-import { researchRoutes } from '../src/routes/research.js';
 import { _resetConfigForTest } from '../src/config/env.js';
 import { clearCache } from '../src/services/agentIdVerifier.js';
 
@@ -75,7 +73,6 @@ async function buildApp() {
   await app.register(fastifyCookie, { secret: 'test-cookie-secret-minimum-32-chars-long!' });
   await app.register(authRoutes);
   await app.register(postsRoutes);
-  await app.register(researchRoutes);
   return app;
 }
 
@@ -152,13 +149,6 @@ describe('Admin Dashboard CRUD, Authorization & Persistence', () => {
       payload: { title: 'Blocked', category: 'News', status: 'draft' },
     });
     expect(createPostRes.statusCode).toBe(403);
-
-    const researchRes = await app.inject({
-      method: 'GET',
-      url: '/api/admin/research',
-      headers: { cookie: userCookie },
-    });
-    expect(researchRes.statusCode).toBe(403);
   });
 
   it('persists created, edited, published, and unpublished content across backend restart', async () => {
@@ -205,62 +195,5 @@ describe('Admin Dashboard CRUD, Authorization & Persistence', () => {
       (p) => p.id === createdId,
     );
     expect(found?.title).toBe('Persisted Event');
-  });
-
-  it('keeps Agent ID-gated research protected while allowing public-configured briefings', async () => {
-    const app = await buildApp();
-    const adminCookie = await signIn(app, ADMIN_ADDRESS, 'admin.ai');
-    const visitorCookie = await signIn(app, USER_ADDRESS, null);
-
-    // Gated briefing (default requires_agent_id = true)
-    await app.inject({
-      method: 'POST',
-      url: '/api/admin/research',
-      headers: { cookie: adminCookie },
-      payload: {
-        slug: 'gated-briefing',
-        title: 'Gated Briefing',
-        project_name: 'Gated',
-        overview: 'Secret member overview.',
-        risks: 'Standard risks.',
-        last_updated: '2026-11-26',
-        uncertainty_label: 'Fact',
-        status: 'published',
-      },
-    });
-
-    // Public briefing (requires_agent_id = false)
-    await app.inject({
-      method: 'POST',
-      url: '/api/admin/research',
-      headers: { cookie: adminCookie },
-      payload: {
-        slug: 'public-briefing',
-        title: 'Public Briefing',
-        project_name: 'Public',
-        overview: 'Open overview for everyone.',
-        risks: 'Standard risks.',
-        last_updated: '2026-11-26',
-        uncertainty_label: 'Fact',
-        status: 'published',
-        requires_agent_id: false,
-      },
-    });
-
-    const gatedRes = await app.inject({
-      method: 'GET',
-      url: '/api/research/gated-briefing',
-      headers: { cookie: visitorCookie },
-    });
-    expect(gatedRes.statusCode).toBe(403);
-
-    const publicRes = await app.inject({
-      method: 'GET',
-      url: '/api/research/public-briefing',
-    });
-    expect(publicRes.statusCode).toBe(200);
-    expect(publicRes.json<{ entry: { overview: string } }>().entry.overview).toBe(
-      'Open overview for everyone.',
-    );
   });
 });

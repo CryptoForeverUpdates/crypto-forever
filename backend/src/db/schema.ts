@@ -49,31 +49,58 @@ export function createTables(db: DatabaseSync): void {
       id               TEXT    PRIMARY KEY,
       address          TEXT    NOT NULL,
       agent_id_handle  TEXT,
+      agent_id_status  TEXT    NOT NULL DEFAULT 'unverified',
       is_admin         INTEGER NOT NULL DEFAULT 0,
       created_at       INTEGER NOT NULL,
       expires_at       INTEGER NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS posts (
-      id                 TEXT    PRIMARY KEY,
-      title              TEXT    NOT NULL,
-      category           TEXT    NOT NULL CHECK (category IN ('Event','News','Research')),
-      summary            TEXT    NOT NULL DEFAULT '',
-      content            TEXT    NOT NULL DEFAULT '',
-      image_url          TEXT,
-      external_url       TEXT,
+      id                  TEXT    PRIMARY KEY,
+      title               TEXT    NOT NULL,
+      category            TEXT    NOT NULL CHECK (category IN ('Event','News')),
+      summary             TEXT    NOT NULL DEFAULT '',
+      content             TEXT    NOT NULL DEFAULT '',
+      image_url           TEXT,
+      external_url        TEXT,
       external_link_label TEXT,
-      event_date         TEXT,
-      status             TEXT    NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published')),
-      created_at         TEXT    NOT NULL,
-      updated_at         TEXT    NOT NULL,
-      published_at       TEXT
+      event_date          TEXT,
+      status              TEXT    NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','deleted')),
+      source              TEXT    NOT NULL DEFAULT 'admin' CHECK (source IN ('admin','telegram')),
+      telegram_chat_id    TEXT,
+      telegram_message_id INTEGER,
+      telegram_update_id  INTEGER,
+      telegram_event_ts   INTEGER,
+      deleted_at          TEXT,
+      created_at          TEXT    NOT NULL,
+      updated_at          TEXT    NOT NULL,
+      published_at        TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_nonces_address ON nonces (address);
     CREATE INDEX IF NOT EXISTS idx_nonces_expires ON nonces (expires_at);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
     CREATE INDEX IF NOT EXISTS idx_posts_status ON posts (status);
+
+    CREATE TABLE IF NOT EXISTS telegram_updates (
+      update_id    INTEGER PRIMARY KEY,
+      chat_id      TEXT    NOT NULL,
+      message_id   INTEGER,
+      event_type   TEXT    NOT NULL,
+      processed_at TEXT    NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS telegram_sync_logs (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      update_id  INTEGER,
+      chat_id    TEXT,
+      message_id INTEGER,
+      event_type TEXT    NOT NULL,
+      outcome    TEXT    NOT NULL,
+      detail     TEXT,
+      created_at TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_telegram_sync_logs_created ON telegram_sync_logs (created_at DESC);
 
     CREATE TABLE IF NOT EXISTS watchlists (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,54 +113,94 @@ export function createTables(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_watchlists_address ON watchlists (address);
 
-    CREATE TABLE IF NOT EXISTS research (
-      id                INTEGER PRIMARY KEY AUTOINCREMENT,
-      slug              TEXT    NOT NULL UNIQUE,
-      title             TEXT    NOT NULL,
-      project_name      TEXT    NOT NULL,
-      overview          TEXT    NOT NULL,
-      utility           TEXT,
-      token_info        TEXT,
-      ecosystem         TEXT,
-      risks             TEXT    NOT NULL,
-      source_links      TEXT,
-      last_updated      TEXT    NOT NULL,
-      uncertainty_label TEXT    NOT NULL DEFAULT 'Unknown' CHECK (uncertainty_label IN ('Fact', 'Estimate', 'Unknown')),
-      status            TEXT    NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'archived')),
-      requires_agent_id INTEGER NOT NULL DEFAULT 1,
-      created_at        INTEGER NOT NULL DEFAULT (unixepoch()),
-      updated_at        INTEGER NOT NULL DEFAULT (unixepoch())
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key        TEXT PRIMARY KEY,
+      value      TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS idx_research_status ON research (status);
-    CREATE INDEX IF NOT EXISTS idx_research_slug   ON research (slug);
   `);
 
-  migrateResearchSchema(db);
+  migrateSessionsSchema(db);
+  migratePostsSchema(db);
   seedPostsIfEmpty(db);
-  seedResearchIfEmpty(db);
+  seedSiteSettingsIfEmpty(db);
 }
 
 /**
- * Safely adds columns introduced after Phase 5 P3 to an existing SQLite DB
- * without dropping tables or losing user-created content.
+ * Safely adds columns introduced after initial schema to an existing SQLite DB
+ * without dropping tables or losing existing sessions.
  */
-function migrateResearchSchema(db: DatabaseSync): void {
-  const cols = db.prepare(`PRAGMA table_info(research)`).all() as { name: string }[];
-  const hasUncertaintyLabel = cols.some((c) => c.name === 'uncertainty_label');
-  if (!hasUncertaintyLabel) {
+function migrateSessionsSchema(db: DatabaseSync): void {
+  const cols = db.prepare(`PRAGMA table_info(sessions)`).all() as { name: string }[];
+  const hasAgentIdStatus = cols.some((c) => c.name === 'agent_id_status');
+  if (!hasAgentIdStatus) {
     db.exec(`
-      ALTER TABLE research
-      ADD COLUMN uncertainty_label TEXT NOT NULL DEFAULT 'Unknown'
-      CHECK (uncertainty_label IN ('Fact', 'Estimate', 'Unknown'));
+      ALTER TABLE sessions
+      ADD COLUMN agent_id_status TEXT NOT NULL DEFAULT 'unverified';
     `);
   }
-  const hasRequiresAgentId = cols.some((c) => c.name === 'requires_agent_id');
-  if (!hasRequiresAgentId) {
+}
+
+/**
+ * Safely upgrades legacy `posts` tables (which lacked `'deleted'` status or
+ * Telegram CMS columns) without losing existing posts.
+ */
+function migratePostsSchema(db: DatabaseSync): void {
+  const cols = db.prepare(`PRAGMA table_info(posts)`).all() as { name: string }[];
+  const hasTelegramColumns = cols.some((c) => c.name === 'telegram_chat_id');
+
+  const tableRow = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'posts'`)
+    .get() as { sql: string } | undefined;
+  const supportsDeletedStatus = Boolean(tableRow?.sql?.includes("'deleted'"));
+
+  if (!hasTelegramColumns || !supportsDeletedStatus) {
     db.exec(`
-      ALTER TABLE research
-      ADD COLUMN requires_agent_id INTEGER NOT NULL DEFAULT 1;
+      BEGIN IMMEDIATE;
+      CREATE TABLE posts_migrated (
+        id                  TEXT    PRIMARY KEY,
+        title               TEXT    NOT NULL,
+        category            TEXT    NOT NULL CHECK (category IN ('Event','News')),
+        summary             TEXT    NOT NULL DEFAULT '',
+        content             TEXT    NOT NULL DEFAULT '',
+        image_url           TEXT,
+        external_url        TEXT,
+        external_link_label TEXT,
+        event_date          TEXT,
+        status              TEXT    NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','deleted')),
+        source              TEXT    NOT NULL DEFAULT 'admin' CHECK (source IN ('admin','telegram')),
+        telegram_chat_id    TEXT,
+        telegram_message_id INTEGER,
+        telegram_update_id  INTEGER,
+        telegram_event_ts   INTEGER,
+        deleted_at          TEXT,
+        created_at          TEXT    NOT NULL,
+        updated_at          TEXT    NOT NULL,
+        published_at        TEXT
+      );
+      INSERT INTO posts_migrated (
+        id, title, category, summary, content, image_url, external_url,
+        external_link_label, event_date, status, created_at, updated_at, published_at
+      )
+      SELECT
+        id,
+        title,
+        CASE WHEN category IN ('Event','News') THEN category ELSE 'News' END,
+        summary, content, image_url, external_url,
+        external_link_label, event_date, status, created_at, updated_at, published_at
+      FROM posts;
+      DROP TABLE posts;
+      ALTER TABLE posts_migrated RENAME TO posts;
+      CREATE INDEX IF NOT EXISTS idx_posts_status ON posts (status);
+      COMMIT;
     `);
   }
+
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_telegram_source
+      ON posts (telegram_chat_id, telegram_message_id)
+      WHERE telegram_chat_id IS NOT NULL AND telegram_message_id IS NOT NULL;
+  `);
 }
 
 function seedPostsIfEmpty(db: DatabaseSync): void {
@@ -165,20 +232,7 @@ function seedPostsIfEmpty(db: DatabaseSync): void {
       title: 'What is Agent ID? Your On-Chain Identity on BNB Chain',
       category: 'News',
       summary: 'Agent ID is a soulbound NFT that gives you a unique .ai handle on BNB Chain.',
-      content: `# What is Agent ID?\n\nAgent ID is a **soulbound ERC-721 token** issued by SPACE ID on BNB Chain. It gives every holder a unique \`.ai\` handle.\n\n## Key Properties\n- **Soulbound:** Cannot be transferred after minting\n- **Free to mint:** No purchase required\n- **On-chain verifiable:** Anyone can verify ownership via the HandleRegistry contract\n\n## How Crypto Forever Uses Agent ID\n\nConnect your wallet and verify your Agent ID to unlock the **Premium Events & News** section. Your handle is verified live from the BNB Chain contract — no centralised database, no passwords.`,
-      image_url: null,
-      external_url: null,
-      external_link_label: null,
-      event_date: null,
-      status: 'published',
-      published_at: now,
-    },
-    {
-      id: 'post-seed-3',
-      title: 'DeFi Research: BNB Chain Ecosystem Overview',
-      category: 'Research',
-      summary: 'A deep dive into the BNB Chain DeFi ecosystem and key protocols.',
-      content: `# BNB Chain DeFi Ecosystem Overview\n\nBNB Chain remains one of the highest-throughput EVM-compatible blockchains, with average block times of ~3 seconds and fees well under $0.01.\n\n## Key Protocols\n- **PancakeSwap v3** — Leading DEX on BNB Chain\n- **Venus Protocol** — Lending and borrowing\n- **BNB Greenfield** — Decentralised storage\n\n## Agent ID Integration Opportunities\n\nAgent ID enables protocol-level identity without centralised KYC. Protocols can gate governance, rewards, or analytics dashboards to verified Agent ID holders.`,
+      content: `# What is Agent ID?\n\nAgent ID is a **soulbound ERC-721 token** issued by SPACE ID on BNB Chain. It gives every holder a unique \`.ai\` handle.\n\n## Key Properties\n- **Soulbound:** Cannot be transferred after minting\n- **Free to mint:** No purchase required\n- **On-chain verifiable:** Anyone can verify ownership via the HandleRegistry contract\n\n## How Crypto Forever Uses Agent ID\n\nConnect your wallet and verify your Agent ID via gasless SIWE authentication. Your handle is verified live from the BNB Chain contract — no centralised database, no passwords, and no fees.`,
       image_url: null,
       external_url: null,
       external_link_label: null,
@@ -197,34 +251,23 @@ function seedPostsIfEmpty(db: DatabaseSync): void {
   }
 }
 
-/**
- * Idempotent sample research seed so the Research section is useful on first launch.
- * Clearly marked as sample/demo material; never overwrites user-created content.
- */
-export function seedResearchIfEmpty(db: DatabaseSync): void {
-  const count = db.prepare('SELECT COUNT(*) AS cnt FROM research').get() as { cnt: number };
+export function seedSiteSettingsIfEmpty(db: DatabaseSync): void {
+  const count = db.prepare('SELECT COUNT(*) AS cnt FROM site_settings').get() as { cnt: number };
   if (count.cnt > 0) return;
 
-  db.prepare(`
-    INSERT INTO research (
-      slug, title, project_name, overview, utility, token_info, ecosystem,
-      risks, source_links, last_updated, uncertainty_label, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    'sample-bnb-agent-id-overview',
-    '[Sample] BNB Chain Agent ID — Identity Layer Overview',
-    'BNB Chain Agent ID (Sample Briefing)',
-    '[Sample / Demo Material] This sample briefing demonstrates the structured Crypto Forever research format. BNB Chain Agent ID is an on-chain identity naming system (name.ai) implemented via a HandleRegistry smart contract on BNB Smart Chain. Crypto Forever reads balanceOf and handleOf in read-only mode to verify membership.',
-    '[Sample] Used for human-readable wallet identity and read-only membership gating in dApps without centralized passwords or email accounts.',
-    JSON.stringify({ symbol: 'BNB', chain: 'BNB Smart Chain (Chain ID 56)' }),
-    '[Sample] Integrates with BNB Smart Chain wallets and SPACE ID identity tooling. No price predictions or financial projections are included.',
-    '[Sample] Smart contract dependency, RPC availability risk (Crypto Forever fails closed if RPC is unreachable), and standard Web3 wallet security risks. This sample is informational only and is not financial advice.',
-    JSON.stringify([
-      { label: 'BNB Chain Official Docs', url: 'https://docs.bnbchain.org' },
-      { label: 'SPACE ID Docs', url: 'https://docs.space.id' },
-    ]),
-    '2026-11-26',
-    'Fact',
-    'published',
+  const now = new Date().toISOString();
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)`,
   );
+  const defaults: [string, string][] = [
+    ['market_page_size', '50'],
+    ['market_show_gainers_losers', 'true'],
+    ['market_show_sparklines', 'true'],
+    ['hero_title', 'Discover Crypto Intelligence with Agent ID'],
+    ['hero_subtitle', 'Access curated Crypto Events and the latest Crypto News through verified Agent ID membership.'],
+    ['announcement_text', ''],
+  ];
+  for (const [key, value] of defaults) {
+    insert.run(key, value, now);
+  }
 }

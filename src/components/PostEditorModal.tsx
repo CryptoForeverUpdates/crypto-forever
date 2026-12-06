@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ImagePlus, Link2, Trash2, X } from 'lucide-react';
 import type {
   EditorialPost,
@@ -6,7 +6,7 @@ import type {
   PostFormValues,
   PostStatus,
 } from '../types/eventsNews';
-import { sanitizeExternalUrl, sanitizeImageUrl } from '../utils/urlSafety';
+import { isTelegramMediaPath, sanitizeExternalUrl, sanitizeImageUrl } from '../utils/urlSafety';
 import { SafePostImage } from './SafePostImage';
 
 interface PostEditorModalProps {
@@ -15,13 +15,7 @@ interface PostEditorModalProps {
   onClose: () => void;
 }
 
-const CATEGORIES: PostCategory[] = ['Event', 'News', 'Research'];
-const ALLOWED_IMAGE_MIME_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-]);
+const CATEGORIES: PostCategory[] = ['Event', 'News'];
 
 function getTodayLocalDate(): string {
   const now = new Date();
@@ -68,38 +62,10 @@ export function PostEditorModal({
   }, [onClose]);
 
   const safePreviewImage = sanitizeImageUrl(imageUrl);
+  const hasInvalidImageUrl = Boolean(imageUrl.trim()) && !safePreviewImage;
+  const isTelegramManagedImage = Boolean(safePreviewImage) && isTelegramMediaPath(safePreviewImage);
   const showPreviewError =
     Boolean(safePreviewImage) && previewFailedFor === safePreviewImage;
-
-  const handleImageFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const input = e.target;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-
-    if (!ALLOWED_IMAGE_MIME_TYPES.has(file.type)) {
-      setError('Please select a PNG, JPEG, WebP, or GIF image file.');
-      return;
-    }
-
-    if (file.size > 1.5 * 1024 * 1024) {
-      setError('Uploaded image must be smaller than 1.5 MB for browser storage.');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImageUrl(reader.result);
-        setPreviewFailedFor(null);
-        setError(null);
-      }
-    };
-    reader.onerror = () => {
-      setError('Failed to read the selected image file.');
-    };
-    reader.readAsDataURL(file);
-  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -118,7 +84,7 @@ export function PostEditorModal({
     }
     if (imageUrl.trim() && !sanitizeImageUrl(imageUrl)) {
       setError(
-        'Post image URL must start with https://, http://, or be an uploaded raster image.',
+        'Unsupported image URL. Enter a valid https:// or http:// image URL, or keep an existing /api/media/telegram/<fileId> path. Local file uploads and data: URLs are not supported.',
       );
       return;
     }
@@ -252,7 +218,7 @@ export function PostEditorModal({
                 onChange={(e) => setStatus(e.target.value as PostStatus)}
                 className="w-full rounded-xl border border-slate-700 bg-[#071024] px-3 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
               >
-                <option value="published">Published (Premium Visible)</option>
+                <option value="published">Published (Publicly Visible)</option>
                 <option value="draft">Draft (Admin Only)</option>
               </select>
             </div>
@@ -270,7 +236,7 @@ export function PostEditorModal({
               rows={2}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              placeholder="Concise summary shown to Premium Demo members..."
+              placeholder="Concise summary shown to verified Agent ID members..."
               className="w-full rounded-xl border border-slate-700 bg-[#071024] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
             />
           </div>
@@ -300,25 +266,22 @@ export function PostEditorModal({
                 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300"
               >
                 <ImagePlus className="h-3.5 w-3.5 text-emerald-400" />
-                Post Image (URL or Upload)
+                Post Image URL
               </label>
 
               <div className="flex items-center gap-2">
-                <label className="cursor-pointer rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">
-                  Upload Image
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    onChange={handleImageFileUpload}
-                    className="sr-only"
-                  />
-                </label>
+                {isTelegramManagedImage && (
+                  <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
+                    Synced from Telegram
+                  </span>
+                )}
                 {imageUrl && (
                   <button
                     type="button"
                     onClick={() => {
                       setImageUrl('');
                       setPreviewFailedFor(null);
+                      setError(null);
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:text-rose-300"
                   >
@@ -337,9 +300,23 @@ export function PostEditorModal({
                 setImageUrl(e.target.value);
                 setPreviewFailedFor(null);
               }}
-              placeholder="https://example.com/cover.jpg or upload PNG/JPG/WebP/GIF above"
+              placeholder="https://example.com/cover.jpg"
               className="w-full rounded-xl border border-slate-700 bg-[#0b152d] px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
             />
+
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+              External images require a valid <code className="text-slate-300">http://</code> or{' '}
+              <code className="text-slate-300">https://</code> URL. Telegram-synced images (
+              <code className="text-slate-300">/api/media/telegram/&lt;fileId&gt;</code>) are
+              managed through the Telegram channel and preserved when you edit text or metadata.
+              Direct local file uploads are not available in this release.
+            </p>
+
+            {hasInvalidImageUrl && (
+              <p className="mt-2 text-[11px] font-medium text-rose-300">
+                Unsupported URL format. Use https://, http://, or an existing /api/media/telegram/&lt;fileId&gt; path (data: URLs and arbitrary relative paths are rejected).
+              </p>
+            )}
 
             {safePreviewImage && (
               <div className="mt-3 space-y-2">

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -16,7 +15,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -28,23 +29,13 @@ import type {
 import type { SessionState } from '../hooks/useSession';
 import { formatDateTime } from '../utils/formatters';
 import { PostEditorModal } from './PostEditorModal';
-import { AdminResearchEditor } from './AdminResearchEditor';
 import { AdminActivityDashboard } from './AdminActivityDashboard';
+import { AdminTelegramPanel } from './AdminTelegramPanel';
+import { AdminSettingsPanel } from './AdminSettingsPanel';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3001';
 
-type AdminTab = 'overview' | 'posts' | 'events-news' | 'research' | 'activity';
-
-interface AdminResearchSummary {
-  id: number;
-  slug: string;
-  title: string;
-  projectName: string;
-  status: 'draft' | 'published' | 'archived';
-  requiresAgentId?: boolean;
-  lastUpdated: string;
-  updatedAt: number;
-}
+type AdminTab = 'overview' | 'posts' | 'events-news' | 'telegram' | 'settings' | 'activity';
 
 interface ApiPostRow {
   id: string;
@@ -83,15 +74,15 @@ function mapApiPost(p: ApiPostRow): EditorialPost {
 interface AdminDashboardProps {
   session: SessionState;
   onContentChanged?: () => void;
+  onSettingsChanged?: () => void;
 }
 
 const PAGE_SIZE = 10;
 
-export function AdminDashboard({ session, onContentChanged }: AdminDashboardProps) {
+export function AdminDashboard({ session, onContentChanged, onSettingsChanged }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
 
   const [posts, setPosts] = useState<EditorialPost[]>([]);
-  const [research, setResearch] = useState<AdminResearchSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -113,25 +104,16 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
     setLoading(true);
     setLoadError(null);
     try {
-      const [postsRes, researchRes] = await Promise.all([
-        fetch(`${API_BASE}/api/admin/posts`, { credentials: 'include' }),
-        fetch(`${API_BASE}/api/admin/research`, { credentials: 'include' }),
-      ]);
+      const postsRes = await fetch(`${API_BASE}/api/admin/posts`, { credentials: 'include' });
 
       if (!postsRes.ok) {
         const body = (await postsRes.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? `Failed to load admin posts (${postsRes.status}).`);
       }
-      if (!researchRes.ok) {
-        const body = (await researchRes.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `Failed to load admin research (${researchRes.status}).`);
-      }
 
       const postsData = (await postsRes.json()) as { posts: ApiPostRow[] };
-      const researchData = (await researchRes.json()) as { entries: AdminResearchSummary[] };
 
       setPosts(postsData.posts.map(mapApiPost));
-      setResearch(researchData.entries);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load admin content.');
     } finally {
@@ -143,31 +125,19 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
     let cancelled = false;
     const controller = new AbortController();
 
-    Promise.all([
-      fetch(`${API_BASE}/api/admin/posts`, {
-        credentials: 'include',
-        signal: controller.signal,
-      }),
-      fetch(`${API_BASE}/api/admin/research`, {
-        credentials: 'include',
-        signal: controller.signal,
-      }),
-    ])
-      .then(async ([postsRes, researchRes]) => {
+    fetch(`${API_BASE}/api/admin/posts`, {
+      credentials: 'include',
+      signal: controller.signal,
+    })
+      .then(async (postsRes) => {
         if (cancelled) return;
         if (!postsRes.ok) {
           const body = (await postsRes.json().catch(() => ({}))) as { error?: string };
           throw new Error(body.error ?? `Failed to load admin posts (${postsRes.status}).`);
         }
-        if (!researchRes.ok) {
-          const body = (await researchRes.json().catch(() => ({}))) as { error?: string };
-          throw new Error(body.error ?? `Failed to load admin research (${researchRes.status}).`);
-        }
         const postsData = (await postsRes.json()) as { posts: ApiPostRow[] };
-        const researchData = (await researchRes.json()) as { entries: AdminResearchSummary[] };
         if (cancelled) return;
         setPosts(postsData.posts.map(mapApiPost));
-        setResearch(researchData.entries);
         setLoadError(null);
       })
       .catch((err: unknown) => {
@@ -203,11 +173,9 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
     const eventsAndNews = posts.filter(
       (p) => p.category === 'Event' || p.category === 'News',
     ).length;
-    const publishedResearch = research.filter((r) => r.status === 'published').length;
-    const draftResearch = research.filter((r) => r.status === 'draft').length;
 
-    const recentUpdates = [
-      ...posts.map((p) => ({
+    const recentUpdates = posts
+      .map((p) => ({
         key: `post-${p.id}`,
         kind: p.category,
         title: p.title,
@@ -215,17 +183,7 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
         updatedAtMs: Date.parse(p.updatedAt) || 0,
         updatedLabel: formatDateTime(p.updatedAt),
         targetTab: (p.category === 'Event' || p.category === 'News' ? 'events-news' : 'posts') as AdminTab,
-      })),
-      ...research.map((r) => ({
-        key: `research-${r.slug}`,
-        kind: 'Briefing',
-        title: r.title,
-        status: r.status,
-        updatedAtMs: r.updatedAt * 1000,
-        updatedLabel: r.lastUpdated,
-        targetTab: 'research' as AdminTab,
-      })),
-    ]
+      }))
       .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
       .slice(0, 8);
 
@@ -233,12 +191,9 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
       publishedPosts,
       draftPosts,
       eventsAndNews,
-      totalResearch: research.length,
-      publishedResearch,
-      draftResearch,
       recentUpdates,
     };
-  }, [posts, research]);
+  }, [posts]);
 
   // Filtered posts for Posts or Events & News tabs
   const filteredPosts = useMemo(() => {
@@ -372,7 +327,8 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'posts', label: 'Posts', icon: FileText },
     { id: 'events-news', label: 'Events & News', icon: Newspaper },
-    { id: 'research', label: 'Research Briefings', icon: BookOpen },
+    { id: 'telegram', label: 'Telegram Sync', icon: Send },
+    { id: 'settings', label: 'Site Settings', icon: SlidersHorizontal },
     { id: 'activity', label: 'Agent ID Activity', icon: Activity },
   ];
 
@@ -392,7 +348,7 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
             Crypto Forever Admin Dashboard
           </h1>
           <p className="text-xs text-slate-400">
-            Manage posts, events &amp; news, research briefings, and on-chain Agent ID activity.
+            Manage posts, events &amp; news, and on-chain Agent ID activity.
           </p>
         </div>
 
@@ -494,18 +450,6 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
                     {loading ? '—' : overviewStats.eventsAndNews}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">Total event &amp; news entries</p>
-                </div>
-
-                <div className="rounded-2xl border border-slate-800/90 bg-[#0b152d] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Research Briefings
-                  </p>
-                  <p className="mt-2 text-3xl font-extrabold text-purple-300">
-                    {loading ? '—' : overviewStats.totalResearch}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {overviewStats.publishedResearch} published · {overviewStats.draftResearch} draft
-                  </p>
                 </div>
               </div>
 
@@ -636,7 +580,6 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
                   <option value="All">All Categories</option>
                   <option value="Event">Event</option>
                   <option value="News">News</option>
-                  {activeTab === 'posts' && <option value="Research">Research</option>}
                 </select>
 
                 <select
@@ -816,13 +759,10 @@ export function AdminDashboard({ session, onContentChanged }: AdminDashboardProp
             </div>
           )}
 
-          {activeTab === 'research' && (
-            <AdminResearchEditor
-              onChanged={() => {
-                void fetchAllAdminData();
-                onContentChanged?.();
-              }}
-            />
+          {activeTab === 'telegram' && <AdminTelegramPanel />}
+
+          {activeTab === 'settings' && (
+            <AdminSettingsPanel onSettingsChanged={onSettingsChanged} />
           )}
 
           {activeTab === 'activity' && <AdminActivityDashboard />}

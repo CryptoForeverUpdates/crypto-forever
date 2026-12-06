@@ -1,14 +1,13 @@
 # Crypto Forever — Setup Guide
 
 > **Platform:** Crypto Forever — Your Crypto World. One Destination.
-> **Version:** Phase 5 (P1–P5 complete)
-> **Last updated:** 2026-11-26
+> **Last updated:** 2026-12-07
 >
-> This guide covers local development setup and a production deployment
+> This guide covers local development setup and a configuration/deployment
 > checklist. It does **not** cover BSC Mainnet deployment of smart contracts —
-> that requires a separate approval process outside the scope of this document.
+> that requires a separate owner approval and deployment process.
 >
-> **This project has not been independently security-audited.**
+> **This project has not been independently security-audited or declared production-ready.**
 > Do not use it to handle real funds or make financial decisions.
 
 ---
@@ -35,7 +34,7 @@
 | **Node.js** | 24.x | Built-in `node:sqlite` requires Node 24. Do **not** downgrade. |
 | **npm** | 10.x | Comes with Node 24. |
 | **Git** | Any | For cloning / version control. |
-| **BNB Chain RPC** | — | Public endpoint `https://bsc-dataseed.binance.org` works for development. Use a private or rate-limited endpoint for production. |
+| **BNB Chain RPC** | — | Public `https://bsc-rpc.publicnode.com` supports `eth_getLogs` and `eth_call` (`bsc-dataseed.binance.org` throttles `eth_getLogs`). Use a dedicated RPC in production. |
 | **Browser with wallet** | — | MetaMask, Trust Wallet, or any EIP-1193 wallet on **BNB Smart Chain (Chain ID 56)**. |
 
 > **Windows users:** Use PowerShell and `;` to chain commands (`&&` causes parse errors).
@@ -51,20 +50,22 @@ crypto-forever/
 │   ├── src/
 │   │   ├── config/env.ts    ← Environment variable loading & validation
 │   │   ├── db/schema.ts     ← SQLite schema (auto-created on first run)
-│   │   ├── middleware/      ← requireAuth, rate limiting
-│   │   ├── routes/          ← auth, posts, watchlist, research
-│   │   └── services/        ← agentIdVerifier, sessionStore, nonceStore
+│   │   ├── middleware/      ← requireAuth, requireAdmin, requireAgentId
+│   │   ├── routes/          ← auth, posts, watchlist, settings, telegram, adminActivity
+│   │   └── services/        ← agentIdVerifier, agentIdActivity, telegramCms, sessionStore, nonceStore
 │   ├── tests/               ← Vitest integration tests
 │   ├── data/                ← SQLite database file (created at runtime)
 │   ├── .env.example         ← Copy to .env and fill in values
 │   └── package.json
 │
 ├── src/                     ← React + TypeScript frontend (Vite)
-│   ├── components/          ← UI components
-│   ├── hooks/               ← useSession, useWatchlist, useAuth
+│   ├── components/          ← UI components (Market, Events & News, About, Admin)
+│   ├── hooks/               ← useSession, useWatchlist, useAuth, useApiPosts, useSiteSettings
 │   └── types/
 │
-├── contracts/               ← Hardhat smart contracts (do NOT touch)
+├── tests/                   ← Frontend unit tests (`node --test`)
+├── contracts/               ← Hardhat smart contract draft (do NOT touch here)
+├── docs/HACKATHON_READINESS.md
 ├── .env.example             ← Frontend env vars (copy to .env.local)
 ├── SETUP.md                 ← This file
 ├── USER_TESTING.md          ← Manual QA checklist
@@ -171,18 +172,22 @@ Open **http://localhost:5173** in your browser.
 | `PORT` | `3001` | Recommended | TCP port the backend listens on. |
 | `HOST` | `127.0.0.1` | **Yes** | Bind address. Use `127.0.0.1` to restrict to localhost (put a reverse proxy in front). Do **not** expose `0.0.0.0` directly in production. |
 | `NODE_ENV` | `development` | **Yes** | Set to `production` in production. Enables `COOKIE_SECURE` automatically. |
-| `SQLITE_DB_PATH` | `./data/crypto_forever.db` | Recommended | Absolute or relative path to the SQLite file. Use an absolute path in production. Ensure the directory exists and is writable by the process. |
+| `SQLITE_DB_PATH` | `./data/crypto_forever.db` | Recommended | Absolute or relative path to the SQLite file. **Must point to persistent storage in production** (Render Free's container disk is ephemeral and loses data on restart/sleep). |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:4173` | **Yes** | Comma-separated list of allowed frontend origins. Must exactly match the scheme, host, and port of your deployed frontend. |
-| `SIWE_DOMAIN` | `localhost` | **Yes** | The domain users sign in from. Must match the `window.location.hostname` of the frontend. Example: `app.cryptoforever.example.com` |
-| `SIWE_URI` | `http://localhost:5173` | **Yes** | The URI of the frontend. Must match exactly what the frontend embeds in SIWE messages. Example: `https://app.cryptoforever.example.com` |
+| `SIWE_DOMAIN` | `localhost` | **Yes** | The domain users sign in from. Must match the `window.location.hostname` of the frontend. Example: `<your-frontend-domain>` |
+| `SIWE_URI` | `http://localhost:5173` | **Yes** | The URI of the frontend. Must match exactly what the frontend embeds in SIWE messages. Example: `https://<your-frontend-domain>` |
 | `SIWE_CHAIN_ID` | `56` | No | Chain ID for BNB Smart Chain mainnet. Do not change unless testing on a testnet. |
-| `BSC_RPC_URL` | `https://bsc-dataseed.binance.org` | Recommended | BNB Smart Chain RPC endpoint for Agent ID verification. Use a private or rate-limited endpoint in production to avoid throttling. |
-| `AGENT_ID_REGISTRY_ADDRESS` | `0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F` | No | SPACE ID HandleRegistry contract address on BNB Chain mainnet. Do not change unless the official contract address changes. |
-| `ADMIN_ADDRESSES` | _(empty)_ | Recommended | Comma-separated list of wallet addresses (lowercase, `0x`-prefixed) that have admin access. Example: `0xabc123...,0xdef456...`. Without this, admin endpoints are inaccessible. |
-| `COOKIE_SECRET` | _(ephemeral in dev)_ | **Yes** | Secret used to HMAC-sign session cookies (minimum 32 characters). Required in production (`NODE_ENV=production` fails to start without it). Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. |
+| `BSC_RPC_URL` | `https://bsc-rpc.publicnode.com` | Recommended | BNB Smart Chain RPC endpoint for Agent ID verification and activity scans. Use a dedicated endpoint in production to avoid throttling. |
+| `AGENT_ID_REGISTRY_ADDRESS` | `0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F` | No | Official SPACE ID Agent ID contract address on BNB Chain mainnet (`balanceOf`, `handleOf`). |
+| `PARTICIPATING_CONTRACT_ADDRESSES` | _(falls back to registry)_ | Optional | Comma-separated deployed participating contract addresses for Admin On-Chain Activity scans. |
+| `ADMIN_ADDRESSES` | _(empty)_ | Recommended | Comma-separated list of wallet addresses (lowercase, `0x`-prefixed) that have admin access. Empty denies all admin endpoints (`403`). |
+| `COOKIE_SECRET` | _(ephemeral in dev)_ | **Yes** | Secret used to HMAC-sign session cookies (**minimum 64 characters** in production; `NODE_ENV=production` crashes on startup if missing or shorter). Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. |
 | `SESSION_TTL_HOURS` | `24` | No | How long a session cookie lasts in hours. |
 | `COOKIE_SECURE` | `false` | **Yes** | Set to `true` in production (requires HTTPS). Automatically forced to `true` when `NODE_ENV=production`. |
-| `COOKIE_SAME_SITE` | `lax` | No | Cookie `SameSite` attribute. `lax` is correct for most deployments. Use `none` only with `COOKIE_SECURE=true` and cross-origin frontend/backend. |
+| `COOKIE_SAME_SITE` | `lax` | No | Cookie `SameSite` attribute. Use `lax` for same-site deployments, or `none` (with `COOKIE_SECURE=true`) when frontend and backend are on different cross-site origins. |
+| `TELEGRAM_BOT_TOKEN` | _(empty)_ | If using Telegram media proxy | Server-side BotFather token used exclusively by `/api/media/telegram/:fileId`. Never expose in frontend env vars. |
+| `TELEGRAM_WEBHOOK_SECRET` | _(empty)_ | If using Telegram webhook | Secret token verified via constant-time `X-Telegram-Bot-Api-Secret-Token` comparison on `POST /api/telegram/webhook`. |
+| `TELEGRAM_ALLOWED_CHANNEL_ID` | _(empty)_ | If using Telegram webhook | Numeric ID (e.g. `-100...`) of the single authorized Telegram channel allowed to sync posts. |
 
 > **Security:** Never commit `backend/.env` to version control. The
 > `.gitignore` already excludes `.env` files. If you accidentally commit
@@ -196,13 +201,14 @@ Open **http://localhost:5173** in your browser.
 # Run the full backend test suite
 npm test --prefix backend
 
-# Expected output:
-# Test Files  7 passed (7)
-#       Tests  112 passed (112)
+# Run frontend unit tests and static checks
+npx tsc -b --noEmit
+npm run lint
+node --test tests/chainSwitch.test.ts tests/urlSafety.test.ts
 ```
 
-Tests use an **in-memory SQLite database** — no external services are required.
-The BNB Chain RPC and SIWE signature verification are mocked in every test.
+Backend tests use an **in-memory SQLite database** — no external services are required.
+The BNB Chain RPC, SIWE signature verification, and Telegram Bot API calls are mocked in tests.
 
 To run a specific test file:
 
@@ -273,10 +279,11 @@ npm run build --prefix c:\Users\UseR\Desktop\crypto-forever\backend
 
 ### Pre-launch Smoke Tests
 
-- [ ] `GET /api/research` returns 200 with disclaimer field
-- [ ] `GET /api/posts` returns 200 (may be empty)
-- [ ] `GET /api/auth/session` returns 401 without cookie
-- [ ] `POST /api/admin/posts` returns 401 without cookie
+- [ ] `GET /api/health` returns `200` (`{"status":"ok",...}`)
+- [ ] `GET /api/settings` returns `200` with public display settings
+- [ ] `GET /api/posts` returns `200` (published posts only; drafts/deleted excluded)
+- [ ] `GET /api/auth/session` returns `401` without cookie
+- [ ] `POST /api/admin/posts` returns `401` without cookie (and `403` for non-admin wallets)
 - [ ] SIWE sign-in flow works end-to-end in a real browser
 - [ ] Session cookie has `HttpOnly`, `Secure`, and `SameSite` flags set
 
@@ -288,18 +295,22 @@ npm run build --prefix c:\Users\UseR\Desktop\crypto-forever\backend
 
 The database schema is created automatically when the backend starts for the
 first time. All tables use `CREATE TABLE IF NOT EXISTS` (with safe additive
-column checks via `PRAGMA table_info`) — it is safe to restart the backend
-without losing data. On first launch, `seedPostsIfEmpty` and `seedResearchIfEmpty`
-insert initial sample entries only when their respective tables are empty.
+column checks via `PRAGMA table_info`) — restarting with persistent disk preserves
+data, whereas ephemeral containers (such as Render Free tier) wipe SQLite on restart
+or sleep. On first launch, `seedPostsIfEmpty` and `seedSiteSettingsIfEmpty` insert
+initial entries only when their tables are empty.
 
 Tables created:
 
 | Table | Purpose |
 |-------|---------|
-| `sessions` | Server-side session storage (address, agentIdHandle, isAdmin, expiry) |
-| `posts` | Events & News briefings (admin-managed) |
+| `sessions` | Server-side session storage (`address`, `agent_id_handle`, `agent_id_status`, `is_admin`, `expires_at`) |
+| `nonces` | Single-use SIWE login nonces with expiry |
+| `posts` | Events & News briefings (admin-managed and Telegram-synced, incl. soft-delete tombstones) |
 | `watchlists` | Personal coin watchlists scoped to wallet address |
-| `research` | Research briefings (admin-managed, draft/published) |
+| `site_settings` | Public announcement banner and display configuration |
+| `telegram_updates` | Processed Telegram webhook `update_id` idempotency log |
+| `telegram_sync_logs` | Webhook outcome and audit log for `/api/admin/telegram/status` |
 
 ### Backup
 
@@ -326,20 +337,18 @@ Remove-Item backend\data\crypto_forever.db
 
 - [ ] No private keys, seed phrases, or mnemonics are stored anywhere in the codebase
 - [ ] No API keys are hardcoded in source files
-- [ ] `ADMIN_ADDRESSES` checked — only trusted wallets listed
-- [ ] Demo `localStorage` demoRole cannot authorize any real backend endpoint (verified in tests)
-- [ ] All backend authorization uses server-managed session cookies only
-- [ ] Agent ID verification is fail-closed: RPC failure → no premium access granted
-- [ ] All premium endpoints require `agentIdHandle !== null` server-side
+- [ ] `ADMIN_ADDRESSES` checked — only trusted wallets listed (empty deny-all confirmed)
+- [ ] `COOKIE_SECRET` ≥ 64 characters in production
+- [ ] All backend authorization uses server-managed signed `HttpOnly` session cookies only
+- [ ] Agent ID verification is fail-closed: RPC failure sets `agentIdStatus="unavailable"` and grants zero Agent ID access
 - [ ] All admin endpoints require `isAdmin === true` from the server-side session
 - [ ] Cross-user data isolation verified: watchlist and session data are scoped to `session.address`
-- [ ] Draft research entries return 404 (not 403) to prevent existence disclosure
-- [ ] `source_links` URLs validated against `javascript:` and `data:` schemes
-- [ ] Session cookies are `HttpOnly` and HMAC-signed (`COOKIE_SECRET`) — tampered or unsigned cookies are rejected with 401
+- [ ] Draft and deleted posts never appear on public `GET /api/posts` or `/api/posts/member`
+- [ ] Post `image_url` accepts only `http(s)://` URLs or strict `/api/media/telegram/:fileId` paths; `external_url` allows `http(s)://` only; local Base64 uploads are removed
+- [ ] Telegram webhook validates `X-Telegram-Bot-Api-Secret-Token` in constant time and restricts updates to `TELEGRAM_ALLOWED_CHANNEL_ID`
 - [ ] No wallet private keys, seed phrases, or QR pairing codes are collected or stored
 - [ ] No payments, trading, custody, or automatic transactions are implemented
-- [ ] No fabricated data, fake testimonials, or misleading price predictions
-- [ ] Research content includes the mandatory disclaimer: "This content is informational only and is not financial advice."
+- [ ] No fabricated data, fake testimonials, or misleading real-time price claims
 
 ---
 
@@ -362,7 +371,7 @@ net::ERR_CONNECTION_REFUSED
 
 Check that the backend is running on port 3001:
 ```powershell
-Invoke-WebRequest -Uri http://127.0.0.1:3001/api/research -UseBasicParsing
+Invoke-WebRequest -Uri http://127.0.0.1:3001/api/health -UseBasicParsing
 ```
 If using an embedded browser tool, start Vite with `--host 0.0.0.0`.
 

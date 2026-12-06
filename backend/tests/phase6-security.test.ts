@@ -8,9 +8,8 @@
  *  2. Unsigned raw session ID (even if valid in DB) rejected with 401
  *  3. Tampered signature on a valid session cookie rejected with 401
  *  4. COOKIE_SECRET required in production (NODE_ENV=production fails closed if missing/short)
- *  5. Safe schema migration — adds uncertainty_label to a legacy research table without data loss
- *  6. seedResearchIfEmpty — idempotent and never overwrites user-created content
- *  7. agentIdVerifier RPC error logging — never leaks RPC URLs or API keys
+ *  5. Safe schema migration — adds agent_id_status to a legacy sessions table without data loss
+ *  6. agentIdVerifier RPC error logging — never leaks RPC URLs or API keys
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -18,7 +17,7 @@ import Fastify from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import { authRoutes } from '../src/routes/auth.js';
 import { loadEnv, _resetConfigForTest } from '../src/config/env.js';
-import { createTables, seedResearchIfEmpty } from '../src/db/schema.js';
+import { createTables } from '../src/db/schema.js';
 import {
   verifyAgentId,
   _setClientForTest,
@@ -167,56 +166,30 @@ describe('Phase 6 — Cookie Signing & Env Security', () => {
   });
 });
 
-describe('Phase 6 — Schema Migration & Seed Idempotency', () => {
-  it('safely adds uncertainty_label to a legacy research table without losing existing rows', () => {
+describe('Phase 6 — Schema Migration', () => {
+  it('safely adds agent_id_status to a legacy sessions table without losing existing rows', () => {
     const db = new DatabaseSync(':memory:');
-    // Simulate Phase 5 P3 research table without uncertainty_label
     db.exec(`
-      CREATE TABLE research (
-        id            INTEGER PRIMARY KEY AUTOINCREMENT,
-        slug          TEXT    NOT NULL UNIQUE,
-        title         TEXT    NOT NULL,
-        project_name  TEXT    NOT NULL,
-        overview      TEXT    NOT NULL,
-        utility       TEXT,
-        token_info    TEXT,
-        ecosystem     TEXT,
-        risks         TEXT    NOT NULL,
-        source_links  TEXT,
-        last_updated  TEXT    NOT NULL,
-        status        TEXT    NOT NULL DEFAULT 'draft',
-        created_at    INTEGER NOT NULL DEFAULT (unixepoch()),
-        updated_at    INTEGER NOT NULL DEFAULT (unixepoch())
+      CREATE TABLE sessions (
+        id               TEXT    PRIMARY KEY,
+        address          TEXT    NOT NULL,
+        agent_id_handle  TEXT,
+        is_admin         INTEGER NOT NULL DEFAULT 0,
+        created_at       INTEGER NOT NULL,
+        expires_at       INTEGER NOT NULL
       );
-      INSERT INTO research (slug, title, project_name, overview, risks, last_updated, status)
-      VALUES ('legacy-entry', 'Legacy Title', 'Legacy Project', 'Legacy overview', 'Legacy risks', '2026-11-20', 'published');
+      INSERT INTO sessions (id, address, agent_id_handle, is_admin, created_at, expires_at)
+      VALUES ('sess-1', '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266', 'alice.ai', 0, 1000, 9999999999999);
     `);
 
-    // Run createTables which includes migrateResearchSchema & seedResearchIfEmpty
     createTables(db);
 
     const row = db
-      .prepare(`SELECT slug, uncertainty_label FROM research WHERE slug = 'legacy-entry'`)
-      .get() as { slug: string; uncertainty_label: string } | undefined;
+      .prepare(`SELECT id, agent_id_status FROM sessions WHERE id = 'sess-1'`)
+      .get() as { id: string; agent_id_status: string } | undefined;
 
     expect(row).toBeDefined();
-    expect(row!.uncertainty_label).toBe('Unknown');
-
-    // Existing user-created row prevented sample seed from overwriting
-    const all = db.prepare(`SELECT slug FROM research`).all() as { slug: string }[];
-    expect(all.map((r) => r.slug)).toEqual(['legacy-entry']);
-    db.close();
-  });
-
-  it('seedResearchIfEmpty is idempotent and does not duplicate on repeated calls', () => {
-    const db = new DatabaseSync(':memory:');
-    createTables(db);
-    seedResearchIfEmpty(db);
-    seedResearchIfEmpty(db);
-
-    const rows = db.prepare(`SELECT slug, title FROM research`).all() as { slug: string; title: string }[];
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.title).toContain('[Sample]');
+    expect(row!.agent_id_status).toBe('unverified');
     db.close();
   });
 });

@@ -25,6 +25,9 @@ export interface AppConfig {
   COOKIE_SECURE: boolean;
   COOKIE_SAME_SITE: 'lax' | 'strict' | 'none';
   NODE_ENV: string;
+  TELEGRAM_BOT_TOKEN: string;
+  TELEGRAM_WEBHOOK_SECRET: string;
+  TELEGRAM_ALLOWED_CHANNEL_ID: string;
 }
 
 let _config: AppConfig | null = null;
@@ -108,6 +111,9 @@ export function loadEnv(): AppConfig {
     COOKIE_SECURE: process.env['COOKIE_SECURE'] === 'true' || nodeEnv === 'production',
     COOKIE_SAME_SITE: (process.env['COOKIE_SAME_SITE'] as AppConfig['COOKIE_SAME_SITE']) ?? 'lax',
     NODE_ENV: nodeEnv,
+    TELEGRAM_BOT_TOKEN: process.env['TELEGRAM_BOT_TOKEN']?.trim() ?? '',
+    TELEGRAM_WEBHOOK_SECRET: process.env['TELEGRAM_WEBHOOK_SECRET']?.trim() ?? '',
+    TELEGRAM_ALLOWED_CHANNEL_ID: process.env['TELEGRAM_ALLOWED_CHANNEL_ID']?.trim() ?? '',
   };
 
   if (adminSet.size === 0) {

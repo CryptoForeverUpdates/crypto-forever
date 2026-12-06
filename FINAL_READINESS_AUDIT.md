@@ -1,4 +1,8 @@
 # FINAL READINESS AUDIT
+
+> [!NOTE]
+> **Historical Snapshot (2026-11-26) — Superseded as of 2026-12-07:** Pre-dates removal of Demo Mode, Premium, and Research, and addition of About, Site Settings, and Telegram Channel CMS. See [README.md](README.md) and [docs/HACKATHON_READINESS.md](docs/HACKATHON_READINESS.md) for current repository status.
+
 **Crypto Forever — Production & Hackathon Launch Readiness**
 *Last Updated: 2026-11-26T22:55 UTC+6 | Run 2 — Resumed from checkpoint*
 *All results in this document reflect actual verified execution, not estimates.*

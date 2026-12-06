@@ -42,6 +42,7 @@ interface PostRow {
 // ─── URL Safety ───────────────────────────────────────────────────────────────
 
 const SAFE_URL_RE = /^https?:\/\/.+/i;
+const TELEGRAM_MEDIA_PATH_RE = /^\/api\/media\/telegram\/[A-Za-z0-9_-]{8,200}$/;
 
 function sanitiseUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -50,9 +51,24 @@ function sanitiseUrl(raw: string | null | undefined): string | null {
   return trimmed;
 }
 
+function sanitiseImageUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (TELEGRAM_MEDIA_PATH_RE.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
-const CategorySchema = z.enum(['Event', 'News', 'Research']);
+const CategorySchema = z.enum(['Event', 'News']);
 
 /** Only allow safe http/https URLs — block javascript:, data:, etc. */
 const SafeUrlSchema = z
@@ -62,12 +78,21 @@ const SafeUrlSchema = z
   .nullable()
   .optional();
 
+/** Allow http/https URLs OR the internal Telegram media proxy path (/api/media/telegram/:fileId). */
+const SafeImageUrlSchema = z
+  .string()
+  .refine((v) => sanitiseImageUrl(v) !== null, {
+    message: 'Image URL must use http/https or match /api/media/telegram/<fileId>.',
+  })
+  .nullable()
+  .optional();
+
 const CreatePostSchema = z.object({
   title: z.string().min(1).max(200),
   category: CategorySchema,
   summary: z.string().max(500).default(''),
   content: z.string().default(''),
-  image_url: SafeUrlSchema,
+  image_url: SafeImageUrlSchema,
   external_url: SafeUrlSchema,
   external_link_label: z.string().max(80).nullable().optional(),
   event_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
@@ -125,7 +150,7 @@ export async function postsRoutes(app: FastifyInstance): Promise<void> {
     async (_request: FastifyRequest, reply: FastifyReply) => {
       const db = getDb();
       const rows = db
-        .prepare(`SELECT * FROM posts ORDER BY created_at DESC`)
+        .prepare(`SELECT * FROM posts WHERE status != 'deleted' ORDER BY created_at DESC`)
         .all() as unknown as PostRow[];
 
       return reply.send({ posts: rows });
@@ -157,7 +182,7 @@ export async function postsRoutes(app: FastifyInstance): Promise<void> {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id, data.title, data.category, data.summary ?? '', data.content ?? '',
-        sanitiseUrl(data.image_url), sanitiseUrl(data.external_url),
+        sanitiseImageUrl(data.image_url), sanitiseUrl(data.external_url),
         data.external_link_label ?? null, data.event_date ?? null,
         data.status, now, now, publishedAt,
       );
@@ -218,7 +243,7 @@ export async function postsRoutes(app: FastifyInstance): Promise<void> {
         data.category ?? existing.category,
         data.summary ?? existing.summary,
         data.content ?? existing.content,
-        sanitiseUrl(data.image_url !== undefined ? data.image_url : existing.image_url),
+        sanitiseImageUrl(data.image_url !== undefined ? data.image_url : existing.image_url),
         sanitiseUrl(data.external_url !== undefined ? data.external_url : existing.external_url),
         data.external_link_label !== undefined ? (data.external_link_label ?? null) : existing.external_link_label,
         data.event_date !== undefined ? (data.event_date ?? null) : existing.event_date,

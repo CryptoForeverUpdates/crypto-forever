@@ -1,15 +1,10 @@
 export type AppSection =
   | 'market'
   | 'events-news'
-  | 'research'
-  | 'transparency'
-  | 'admin-activity'
-  | 'admin'
-  | 'premium';
+  | 'about'
+  | 'admin';
 
-export type DemoRole = 'visitor' | 'premium' | 'admin';
-
-export type PostCategory = 'Event' | 'News' | 'Research';
+export type PostCategory = 'Event' | 'News';
 
 export type PostStatus = 'draft' | 'published';
 
@@ -24,6 +19,7 @@ export interface EditorialPost {
   externalLinkLabel: string;
   eventDate: string;
   status: PostStatus;
+  source?: 'admin' | 'telegram';
   createdAt: string;
   updatedAt: string;
   publishedAt: string | null;

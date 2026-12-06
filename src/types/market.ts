@@ -29,4 +29,8 @@ export interface MarketFetchResult {
   coins: MarketCoin[];
   provider: MarketDataProvider;
   fetchedAt: string;
+  page: number;
+  hasMore: boolean;
+  maxCoins: number;
+  rateLimited?: boolean;
 }

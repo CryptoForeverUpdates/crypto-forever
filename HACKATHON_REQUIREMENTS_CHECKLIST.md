@@ -1,7 +1,12 @@
 # HACKATHON REQUIREMENTS CHECKLIST
 **Binance Wallet × BNB Chain Agent ID Hackathon 2026**
 *Crypto Forever Project — Submission Readiness*
-*Date: 2026-11-26*
+*Last Updated: 2026-12-07*
+
+> [!NOTE]
+> **Canonical Root Checklist:** This file (`HACKATHON_REQUIREMENTS_CHECKLIST.md`) and [docs/HACKATHON_READINESS.md](docs/HACKATHON_READINESS.md) are the canonical hackathon readiness documents (the older `2026-11-26` duplicate `HACKATHON-REQUIREMENTS-CHECKLIST.md` has been removed).
+>
+> **Important:** SIWE (Sign-In with Ethereum) login is an **off-chain** message signature. It does **NOT** count as an on-chain smart contract interaction.
 
 ---
 
@@ -12,10 +17,10 @@
 | Hackathon | Binance Wallet × BNB Chain Agent ID Hackathon 2026 |
 | Announcement | https://www.binance.com/en/support/announcement/detail/95f5dbe0ea674a48a739b59e046648bf |
 | Submission Period | November 18, 2026 08:00 UTC – **December 9, 2026 08:00 UTC** |
-| Internal Review | December 9 – December 17, 2026 |
-| Public Review | December 17 – December 20, 2026 |
+| Internal Review | December 9 08:00 – December 17 08:00, 2026 UTC |
+| Public Review | December 17 08:00 – December 20 08:00, 2026 UTC |
 | Total Prize Pool | 60,000 USDC |
-| Prize Tracks | Ecosystem Pioneer (29K USDC), Innovation (29K USDC), Community (2K USDC) |
+| Prize Tracks | Ecosystem Pioneer (29K USDC — ranked on-chain metrics), Innovation (29K USDC — live product + ≥ 30 unique Agent ID contracts interactions), Community (2K USDC) |
 | Pre-registration | Not required |
 
 > [!IMPORTANT]
@@ -39,8 +44,8 @@
 **Current state:** Crypto Forever uses SPACE ID's `HandleRegistry` at `0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F` for read-only Agent ID lookups. This is a third-party contract — Crypto Forever has not deployed its own smart contract.
 
 **Required action:**
-1. Write a smart contract that enables a meaningful on-chain interaction with Agent ID (see R3 below for ideas)
-2. Deploy it on BSC mainnet
+1. Review the local non-payable draft contract at `contracts/contracts/CryptoForeverAgentHub.sol`
+2. Deploy it on BSC mainnet (`Chain ID 56`)
 3. Verify source code on BscScan
 4. Set `PARTICIPATING_CONTRACT_ADDRESSES=0xYOUR_CONTRACT` in `backend/.env`
 
@@ -62,22 +67,20 @@
 ---
 
 ### R3 — Agent ID Integration
-**Status: ✅ PASS (read-only integration)**
+**Status: ⚠️ PARTIAL — READ-ONLY INTEGRATION ONLY (NOT DEPLOYED ON-CHAIN)**
 
 > *Projects must actively integrate and use Agent ID (`name.ai`) for functional real-world use cases.*
 
 | Item | Status | Notes |
 |------|--------|-------|
 | Agent ID verification on login | ✅ PASS | SIWE login checks `balanceOf` + `handleOf` on BSC |
-| Agent ID handle displayed | ✅ PASS | MemberBadge shows `handle.ai` in navbar |
-| Agent ID gated research briefings | ✅ PASS | Research content locked unless Agent ID verified |
-| Fail-closed on RPC error | ✅ PASS | No Agent ID → no premium access |
+| Agent ID handle displayed | ✅ PASS | MemberBadge shows verified handle on profile/navbar |
+| Fail-closed on RPC error | ✅ PASS | RPC failure → `unavailable` state, zero fake verification |
 | `HandleRegistry` contract address | ✅ PASS | `0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F` on BSC 56 |
+| On-chain contract interaction | ❌ NOT DONE | Local draft `CryptoForeverAgentHub.sol` is not deployed on BSC |
 
-**Integration description for submission:**
-> "Crypto Forever uses Binance Wallet Agent ID (`name.ai`) as the access control layer for premium research briefings. When a user signs in with SIWE, the backend queries the SPACE ID HandleRegistry contract on BNB Chain to check if the wallet holds an Agent ID. Only wallets with a verified `name.ai` handle can access exclusive research content. The Agent ID handle is displayed as a verified badge in the navigation bar."
-
-**Recommendation:** Consider adding an on-chain interaction (e.g., a subscription contract that records premium access on-chain) to strengthen the "functional use case" claim.
+**Integration description:**
+> "Crypto Forever verifies SPACE ID Agent ID ownership read-only via `balanceOf(address)` and `handleOf(address)` on BNB Chain (`0x60b9262456de011f7d15a54cdd8c48baaa8b022f`) after gasless SIWE authentication, without paid memberships or token transfers. Read-only verification alone does not replace on-chain contract deployment."
 
 ---
 
@@ -90,7 +93,8 @@
 |------|--------|-------|
 | Project contract deployed for interaction | ❌ NOT DONE | Dependent on R1 |
 | Real Agent ID users interacting | ❌ NOT FABRICATED | Honest disclosure: cannot fabricate |
-| On-chain activity during submission period | ❌ NOT STARTED | Activity must occur Nov 18 – Dec 9, 2026 |
+| ≥ 30 unique Agent ID addresses interacting on-chain | ❌ NOT MET (`0` verified) | Innovation Award threshold requires ≥ 30 genuine Agent ID addresses interacting with participating project contracts |
+| On-chain activity during submission period | ❌ NOT STARTED | Activity must occur Nov 18 – Dec 9, 2026 08:00 UTC |
 
 > [!CAUTION]
 > **Do NOT fabricate on-chain interactions, fake wallet addresses, or simulate user activity.** This violates hackathon rules and constitutes fraud. All on-chain traction must come from real users interacting with your deployed contract.
@@ -160,13 +164,6 @@ Day 19:   Submit to Binance hackathon portal (before Dec 9, 08:00 UTC)
 
 ---
 
-## Smart Contract Ideas for Agent ID Integration
+## Smart Contract Reference
 
-If you don't yet have a project contract concept, here are suitable patterns:
-
-1. **AgentIDPremiumAccess.sol** — Users call `grantAccess(agentHandle)` to register their Agent ID on-chain, creating verifiable on-chain proof of premium access
-2. **WatchlistRegistry.sol** — Users save their coin watchlists on-chain, keyed by their Agent ID handle
-3. **ResearchBriefingNFT.sol** — Mint an NFT badge to Agent ID holders when they read a research briefing
-4. **CryptoForeverMembership.sol** — ERC-721 membership card; minted only to verified Agent ID wallets
-
-Any of these would create genuine on-chain interactions tied to Agent IDs while fitting the Crypto Forever use case.
+A non-payable, zero-token draft contract exists locally at `contracts/contracts/CryptoForeverAgentHub.sol` supporting on-chain Agent ID profile preferences, Events & News briefing anchoring, and Sybil-resistant endorsements. Deploy, verify on BscScan, and test with real community users on BNB Chain Mainnet before submission.

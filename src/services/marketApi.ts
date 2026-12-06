@@ -2,13 +2,37 @@ import type {
   MarketCoin,
   MarketFetchResult,
 } from '../types/market';
+import { sanitizeExternalUrl } from '../utils/urlSafety';
 
-const COINGECKO_URL =
-  'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&sparkline=true&price_change_percentage=24h';
+/**
+ * Market API integration (free public tiers):
+ *
+ * Primary: CoinGecko `/coins/markets` with per-page pagination (100 coins/page,
+ * capped at MAX_PAGES = 5 -> max 500 coins) so each initial load or "Load More"
+ * sends only 1 HTTP request within free-tier limits (~10-30 req/min).
+ *
+ * Fallback: CoinPaprika `/v1/tickers?quotes=USD` (cached 60s in memory so
+ * pagination/load-more does not hammer the endpoint), capped at 500 top ranked
+ * assets, with valid CoinPaprika static logo URLs (`static.coinpaprika.com`).
+ */
+
+const COINGECKO_BASE =
+  'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&sparkline=true&price_change_percentage=24h';
 
 const COINPAPRIKA_URL = 'https://api.coinpaprika.com/v1/tickers?quotes=USD';
 
 const REQUEST_TIMEOUT_MS = 12_000;
+export const MARKET_PAGE_SIZE = 100;
+export const MAX_MARKET_PAGES = 5;
+export const MAX_MARKET_COINS = MARKET_PAGE_SIZE * MAX_MARKET_PAGES;
+const COINPAPRIKA_CACHE_TTL_MS = 60_000;
+
+export class MarketRateLimitError extends Error {
+  constructor(providerLabel: string) {
+    super(`${providerLabel} rate limit reached (HTTP 429). Please wait a moment and try again.`);
+    this.name = 'MarketRateLimitError';
+  }
+}
 
 interface CoinGeckoMarketRow {
   id: string;
@@ -41,6 +65,8 @@ interface CoinPaprikaTickerRow {
     };
   };
 }
+
+let coinPaprikaCache: { coins: MarketCoin[]; fetchedAtMs: number } | null = null;
 
 function finiteOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -89,6 +115,10 @@ async function fetchJsonWithTimeout<T>(
       signal: timeoutController.signal,
     });
 
+    if (response.status === 429) {
+      throw new MarketRateLimitError(providerLabel);
+    }
+
     if (!response.ok) {
       throw new Error(`${providerLabel} responded with HTTP ${response.status}`);
     }
@@ -108,22 +138,13 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
-async function fetchFromCoinGecko(signal?: AbortSignal): Promise<MarketCoin[]> {
-  const rows = await fetchJsonWithTimeout<CoinGeckoMarketRow[]>(
-    COINGECKO_URL,
-    'CoinGecko',
-    signal,
-  );
-
-  if (!Array.isArray(rows) || rows.length === 0) {
-    throw new Error('CoinGecko returned an empty market dataset');
-  }
-
-  return rows.map((row, index) => ({
+function mapCoinGeckoRow(row: CoinGeckoMarketRow, index: number): MarketCoin {
+  const safeImage = typeof row.image === 'string' ? sanitizeExternalUrl(row.image) : '';
+  return {
     id: String(row.id || `cg-${index}`),
     symbol: String(row.symbol || '').toUpperCase(),
     name: String(row.name || 'Unknown'),
-    image: typeof row.image === 'string' ? row.image : '',
+    image: safeImage,
     currentPrice: finiteOrZero(row.current_price),
     marketCap: finiteOrZero(row.market_cap),
     marketCapRank: finiteOrNull(row.market_cap_rank) ?? index + 1,
@@ -132,10 +153,48 @@ async function fetchFromCoinGecko(signal?: AbortSignal): Promise<MarketCoin[]> {
     high24h: finiteOrNull(row.high_24h),
     low24h: finiteOrNull(row.low_24h),
     sparkline7d: downsampleSparkline(row.sparkline_in_7d?.price),
-  }));
+  };
 }
 
-async function fetchFromCoinPaprika(signal?: AbortSignal): Promise<MarketCoin[]> {
+async function fetchCoinGeckoPage(
+  page: number,
+  signal?: AbortSignal,
+): Promise<{ coins: MarketCoin[]; hasMore: boolean }> {
+  const url = `${COINGECKO_BASE}&per_page=${MARKET_PAGE_SIZE}&page=${page}`;
+  const rows = await fetchJsonWithTimeout<CoinGeckoMarketRow[]>(url, 'CoinGecko', signal);
+
+  if (!Array.isArray(rows) || rows.length === 0) {
+    if (page === 1) {
+      throw new Error('CoinGecko returned an empty market dataset');
+    }
+    return { coins: [], hasMore: false };
+  }
+
+  const offset = (page - 1) * MARKET_PAGE_SIZE;
+  const coins = rows.map((row, i) => mapCoinGeckoRow(row, offset + i));
+  const hasMore = rows.length === MARKET_PAGE_SIZE && page < MAX_MARKET_PAGES;
+
+  return { coins, hasMore };
+}
+
+function buildCoinPaprikaLogoUrl(coinId: string): string {
+  const trimmed = coinId.trim();
+  if (!trimmed) return '';
+  return sanitizeExternalUrl(`https://static.coinpaprika.com/coin/${encodeURIComponent(trimmed)}/logo.png`);
+}
+
+async function fetchCoinPaprikaDataset(
+  forceRefresh: boolean,
+  signal?: AbortSignal,
+): Promise<MarketCoin[]> {
+  if (
+    !forceRefresh &&
+    coinPaprikaCache &&
+    Date.now() - coinPaprikaCache.fetchedAtMs < COINPAPRIKA_CACHE_TTL_MS
+  ) {
+    return coinPaprikaCache.coins;
+  }
+
   const rows = await fetchJsonWithTimeout<CoinPaprikaTickerRow[]>(
     COINPAPRIKA_URL,
     'CoinPaprika',
@@ -146,17 +205,18 @@ async function fetchFromCoinPaprika(signal?: AbortSignal): Promise<MarketCoin[]>
     throw new Error('CoinPaprika returned an empty market dataset');
   }
 
-  return rows
+  const mapped = rows
     .filter((row) => finiteOrZero(row.quotes?.USD?.market_cap) > 0 && row.rank > 0)
     .sort((a, b) => a.rank - b.rank)
-    .slice(0, 100)
+    .slice(0, MAX_MARKET_COINS)
     .map((row) => {
       const usd = row.quotes?.USD;
+      const id = String(row.id);
       return {
-        id: String(row.id),
+        id,
         symbol: String(row.symbol || '').toUpperCase(),
         name: String(row.name || 'Unknown'),
-        image: '',
+        image: buildCoinPaprikaLogoUrl(id),
         currentPrice: finiteOrZero(usd?.price),
         marketCap: finiteOrZero(usd?.market_cap),
         marketCapRank: row.rank,
@@ -167,33 +227,91 @@ async function fetchFromCoinPaprika(signal?: AbortSignal): Promise<MarketCoin[]>
         sparkline7d: [],
       };
     });
+
+  if (mapped.length === 0) {
+    throw new Error('CoinPaprika returned no ranked USD market pairs');
+  }
+
+  coinPaprikaCache = { coins: mapped, fetchedAtMs: Date.now() };
+  return mapped;
+}
+
+async function fetchCoinPaprikaPage(
+  page: number,
+  forceRefresh: boolean,
+  signal?: AbortSignal,
+): Promise<{ coins: MarketCoin[]; hasMore: boolean }> {
+  const all = await fetchCoinPaprikaDataset(forceRefresh, signal);
+  const start = (page - 1) * MARKET_PAGE_SIZE;
+  const end = start + MARKET_PAGE_SIZE;
+  const slice = all.slice(start, end);
+  return {
+    coins: slice,
+    hasMore: end < all.length && page < MAX_MARKET_PAGES,
+  };
 }
 
 /**
- * Fetches live cryptocurrency market data using public APIs (CoinGecko primary, CoinPaprika fallback).
+ * Fetches one page (100 coins) of live cryptocurrency market data within free API limits.
+ * Primary: CoinGecko (sparklines + official image URLs).
+ * Fallback: CoinPaprika (static.coinpaprika.com logo URLs, capped at 500 coins).
  */
-export async function fetchLiveMarketCoins(
+export async function fetchMarketPage(
+  page = 1,
   signal?: AbortSignal,
+  options?: { forceRefreshFallback?: boolean },
 ): Promise<MarketFetchResult> {
+  const safePage = Math.max(1, Math.min(MAX_MARKET_PAGES, Math.floor(page)));
+
   try {
-    const coins = await fetchFromCoinGecko(signal);
+    const { coins, hasMore } = await fetchCoinGeckoPage(safePage, signal);
     return {
       coins,
       provider: 'CoinGecko',
       fetchedAt: new Date().toISOString(),
+      page: safePage,
+      hasMore,
+      maxCoins: MAX_MARKET_COINS,
+      rateLimited: false,
     };
   } catch (primaryError) {
     if (signal?.aborted) {
       throw primaryError;
     }
 
-    const coins = await fetchFromCoinPaprika(signal);
-    return {
-      coins,
-      provider: 'CoinPaprika',
-      fetchedAt: new Date().toISOString(),
-    };
+    const primaryRateLimited = primaryError instanceof MarketRateLimitError;
+
+    try {
+      const { coins, hasMore } = await fetchCoinPaprikaPage(
+        safePage,
+        Boolean(options?.forceRefreshFallback || safePage === 1),
+        signal,
+      );
+      return {
+        coins,
+        provider: 'CoinPaprika',
+        fetchedAt: new Date().toISOString(),
+        page: safePage,
+        hasMore,
+        maxCoins: MAX_MARKET_COINS,
+        rateLimited: primaryRateLimited,
+      };
+    } catch (fallbackError) {
+      if (signal?.aborted) {
+        throw fallbackError;
+      }
+      if (primaryRateLimited) {
+        throw primaryError;
+      }
+      throw fallbackError;
+    }
   }
+}
+
+export async function fetchLiveMarketCoins(
+  signal?: AbortSignal,
+): Promise<MarketFetchResult> {
+  return fetchMarketPage(1, signal, { forceRefreshFallback: true });
 }
 
 export function getTopGainers(coins: MarketCoin[], limit = 4): MarketCoin[] {

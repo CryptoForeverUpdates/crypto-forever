@@ -4,6 +4,10 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Megaphone,
   RefreshCw,
   Search,
   Star,
@@ -12,12 +16,14 @@ import {
   X,
 } from 'lucide-react';
 import {
-  fetchLiveMarketCoins,
+  fetchMarketPage,
   getTopGainers,
   getTopLosers,
+  MAX_MARKET_COINS,
 } from '../services/marketApi';
 import type {
   MarketCoin,
+  MarketDataProvider,
   MarketFilter,
   SortDirection,
   SortField,
@@ -31,8 +37,8 @@ import {
 import { CoinAvatar } from './CoinAvatar';
 import { CoinDetailModal } from './CoinDetailModal';
 import { SparklineChart } from './SparklineChart';
-import { PremiumBanner } from './PremiumBanner';
 import type { UseWatchlistReturn } from '../hooks/useWatchlist';
+import { DEFAULT_SITE_SETTINGS, type SiteSettings } from '../hooks/useSiteSettings';
 
 const AUTO_REFRESH_MS = 60_000;
 
@@ -179,28 +185,35 @@ interface MarketSectionProps {
   sessionAddress?: string;
   /** Watchlist hook result — no-ops when sessionAddress is absent. */
   watchlist: UseWatchlistReturn;
-  /** Optional callback to navigate to the Research section from the hero CTA. */
-  onExploreResearch?: () => void;
-  /** Optional callback to navigate to `/premium` from the clickable Premium Banner. */
-  onExplorePremium?: () => void;
+  /** Optional callback to navigate to Events & News. */
+  onOpenEventsNews?: () => void;
+  /** Admin-managed site content and market display settings. */
+  siteSettings?: SiteSettings;
 }
 
 export function MarketSection({
   sessionAddress,
   watchlist,
-  onExploreResearch,
-  onExplorePremium,
+  onOpenEventsNews,
+  siteSettings = DEFAULT_SITE_SETTINGS,
 }: MarketSectionProps) {
   const [coins, setCoins] = useState<MarketCoin[]>([]);
+  const [provider, setProvider] = useState<MarketDataProvider | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [loadedApiPages, setLoadedApiPages] = useState(1);
+  const [hasMoreFromApi, setHasMoreFromApi] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [rateLimitNotice, setRateLimitNotice] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<MarketFilter>('all');
   const [sortField, setSortField] = useState<SortField>('market_cap');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [userPageSize, setUserPageSize] = useState<25 | 50 | 100 | null>(null);
   const [selectedCoinId, setSelectedCoinId] = useState<string | null>(null);
   /** Watchlist tab: 'all' | 'watchlist' */
   const [marketTab, setMarketTab] = useState<'all' | 'watchlist'>('all');
@@ -210,12 +223,58 @@ export function MarketSection({
   const activeControllerRef = useRef<AbortController | null>(null);
   const refreshInFlightRef = useRef(false);
 
-  const applyMarketFetch = useCallback(async (signal?: AbortSignal) => {
-    const result = await fetchLiveMarketCoins(signal);
-    setCoins(result.coins);
+  const applyInitialOrRefreshFetch = useCallback(async (signal?: AbortSignal) => {
+    const result = await fetchMarketPage(1, signal, { forceRefreshFallback: true });
+    setCoins((prev) => {
+      if (prev.length <= result.coins.length) {
+        return result.coins;
+      }
+      const updatedById = new Map(result.coins.map((c) => [c.id, c]));
+      const tail = prev.filter((c) => !updatedById.has(c.id));
+      return [...result.coins, ...tail];
+    });
+    setProvider(result.provider);
     setLastUpdated(result.fetchedAt);
+    setHasMoreFromApi(result.hasMore);
     setErrorMessage(null);
+    setRateLimitNotice(
+      result.rateLimited
+        ? 'CoinGecko rate limit reached; showing CoinPaprika fallback market snapshot.'
+        : null,
+    );
   }, []);
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || !hasMoreFromApi) return;
+    setLoadingMore(true);
+    setErrorMessage(null);
+    try {
+      const nextPage = loadedApiPages + 1;
+      const result = await fetchMarketPage(nextPage);
+      setCoins((prev) => {
+        const existingIds = new Set(prev.map((c) => c.id));
+        const additions = result.coins.filter((c) => !existingIds.has(c.id));
+        return [...prev, ...additions];
+      });
+      setLoadedApiPages(result.page);
+      setHasMoreFromApi(result.hasMore);
+      setProvider(result.provider);
+      setLastUpdated(result.fetchedAt);
+      if (result.rateLimited) {
+        setRateLimitNotice(
+          'CoinGecko rate limit reached; loaded additional assets from CoinPaprika fallback.',
+        );
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unable to load additional cryptocurrency prices right now.';
+      setErrorMessage(message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMoreFromApi, loadedApiPages]);
 
   const handleManualRefresh = useCallback(async () => {
     if (refreshInFlightRef.current) return;
@@ -228,7 +287,7 @@ export function MarketSection({
     setErrorMessage(null);
 
     try {
-      await applyMarketFetch(controller.signal);
+      await applyInitialOrRefreshFetch(controller.signal);
     } catch (err) {
       if (!controller.signal.aborted) {
         const message =
@@ -244,7 +303,7 @@ export function MarketSection({
         setRefreshing(false);
       }
     }
-  }, [applyMarketFetch]);
+  }, [applyInitialOrRefreshFetch]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -252,7 +311,7 @@ export function MarketSection({
 
     const runInitialFetch = async () => {
       try {
-        await applyMarketFetch(controller.signal);
+        await applyInitialOrRefreshFetch(controller.signal);
       } catch (err) {
         if (!controller.signal.aborted) {
           const message =
@@ -279,7 +338,7 @@ export function MarketSection({
       activeControllerRef.current?.abort();
       window.clearInterval(intervalId);
     };
-  }, [applyMarketFetch, handleManualRefresh]);
+  }, [applyInitialOrRefreshFetch, handleManualRefresh]);
 
   const topGainers = useMemo(() => getTopGainers(coins, 4), [coins]);
   const topLosers = useMemo(() => getTopLosers(coins, 4), [coins]);
@@ -342,12 +401,22 @@ export function MarketSection({
     });
   }, [coins, searchQuery, filter, sortField, sortDirection, marketTab, watchlist.watchlistIds]);
 
+  const pageSize = userPageSize ?? siteSettings.marketPageSize;
+  const totalCoins = filteredAndSortedCoins.length;
+  const totalPages = Math.max(1, Math.ceil(totalCoins / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedCoins = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredAndSortedCoins.slice(start, start + pageSize);
+  }, [filteredAndSortedCoins, safePage, pageSize]);
+
   const selectedCoin = useMemo(
     () => coins.find((coin) => coin.id === selectedCoinId) ?? null,
     [coins, selectedCoinId],
   );
 
   const handleSort = (field: SortField) => {
+    setCurrentPage(1);
     if (sortField === field) {
       setSortDirection((prev) => (prev === 'desc' ? 'asc' : 'desc'));
     } else {
@@ -369,6 +438,7 @@ export function MarketSection({
 
   const handleFilterClick = (nextFilter: MarketFilter) => {
     setFilter(nextFilter);
+    setCurrentPage(1);
     if (nextFilter === 'gainers') {
       setSortField('price_change_percentage_24h');
       setSortDirection('desc');
@@ -422,9 +492,16 @@ export function MarketSection({
 
   return (
     <section aria-labelledby="market-heading" className="space-y-6">
-      {/* Clickable Crypto Forever Premium Banner */}
-      {onExplorePremium && (
-        <PremiumBanner onExplorePremium={onExplorePremium} />
+      {/* Admin-managed Announcement Banner */}
+      {siteSettings.announcementText.trim() && (
+        <div
+          role="region"
+          aria-label="Website announcement"
+          className="flex items-center gap-3 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 px-4 py-3 text-xs text-cyan-100 sm:text-sm"
+        >
+          <Megaphone className="h-4 w-4 shrink-0 text-cyan-300" />
+          <span>{siteSettings.announcementText}</span>
+        </div>
       )}
 
       {/* Homepage Hero Announcement */}
@@ -436,19 +513,19 @@ export function MarketSection({
         <div className="relative flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="max-w-2xl space-y-1.5">
             <h2 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
-              Discover Crypto Intelligence with Agent ID
+              {siteSettings.heroTitle}
             </h2>
             <p className="text-sm leading-relaxed text-slate-200">
-              Access curated Crypto Events, the latest Crypto News, and exclusive Research Briefings through Agent ID-powered membership.
+              {siteSettings.heroSubtitle}
             </p>
           </div>
-          {onExploreResearch && (
+          {onOpenEventsNews && (
             <button
               type="button"
-              onClick={onExploreResearch}
+              onClick={onOpenEventsNews}
               className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 md:self-center"
             >
-              Explore Research
+              View Events &amp; News
             </button>
           )}
         </div>
@@ -459,16 +536,16 @@ export function MarketSection({
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
             <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
-            Public Live Market · Free Access
+            Public Market Tracker · Free Access
           </div>
           <h1
             id="market-heading"
             className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl"
           >
-            Live Cryptocurrency Market
+            Cryptocurrency Market Overview
           </h1>
           <p className="max-w-2xl text-sm text-slate-400">
-            Track real-time asset prices, 24-hour momentum, market capitalization, top gainers, and top losers in one place.
+            Track asset prices, 24-hour momentum, market capitalization, top gainers, and top losers (public API data may be delayed; bounded to top {MAX_MARKET_COINS} assets).
           </p>
         </div>
 
@@ -477,9 +554,11 @@ export function MarketSection({
             <p className="font-medium text-slate-300">
               {refreshing || loading
                 ? 'Refreshing prices…'
-                : errorMessage
+                : errorMessage && coins.length === 0
                   ? 'Market data unavailable'
-                  : 'Live market snapshot'}
+                  : provider
+                    ? `Source: ${provider} (may be delayed)`
+                    : 'Public market snapshot (may be delayed)'}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-400">
               {lastUpdated ? `Updated ${formatDateTime(lastUpdated)}` : 'Fetching snapshot'}
@@ -502,13 +581,15 @@ export function MarketSection({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-slate-800/90 bg-[#0b152d] p-4">
           <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            Top 100 Market Cap
+            Tracked Market Cap
           </p>
           <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-white">
             {coins.length > 0 ? formatCompactUsd(marketSummary.totalMarketCap) : '—'}
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            Across {coins.length || 100} tracked assets
+            {coins.length > 0
+              ? `Across ${coins.length} tracked assets (max ${MAX_MARKET_COINS})`
+              : `Up to ${MAX_MARKET_COINS} top assets via free API`}
           </p>
         </div>
 
@@ -519,7 +600,7 @@ export function MarketSection({
           <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-white">
             {coins.length > 0 ? formatCompactUsd(marketSummary.totalVolume24h) : '—'}
           </p>
-          <p className="mt-1 text-xs text-slate-400">Aggregated global spot liquidity</p>
+          <p className="mt-1 text-xs text-slate-400">Aggregated spot liquidity for loaded assets</p>
         </div>
 
         <div className="rounded-2xl border border-slate-800/90 bg-[#0b152d] p-4">
@@ -575,6 +656,17 @@ export function MarketSection({
         </div>
       </div>
 
+      {/* Rate Limit / Fallback Notice */}
+      {rateLimitNotice && !errorMessage && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          <span>{rateLimitNotice}</span>
+        </div>
+      )}
+
       {/* API Error Banner */}
       {errorMessage && (
         <div
@@ -584,7 +676,7 @@ export function MarketSection({
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
             <div>
-              <p className="font-semibold">Live market API temporarily unreachable</p>
+              <p className="font-semibold">Market API temporarily unreachable</p>
               <p className="text-xs text-rose-200/80">
                 {errorMessage}. Public market endpoints may occasionally rate-limit bursts.
               </p>
@@ -595,30 +687,32 @@ export function MarketSection({
             onClick={() => void handleManualRefresh()}
             className="shrink-0 rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-400"
           >
-            Retry Live Fetch
+            Retry Fetch
           </button>
         </div>
       )}
 
       {/* Top Gainers & Top Losers */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <MoverCard
-          title="Top Gainers"
-          subtitle="Strongest 24-hour positive performers"
-          coins={topGainers}
-          variant="gainer"
-          loading={loading}
-          onSelectCoin={setSelectedCoinId}
-        />
-        <MoverCard
-          title="Top Losers"
-          subtitle="Largest 24-hour pullbacks"
-          coins={topLosers}
-          variant="loser"
-          loading={loading}
-          onSelectCoin={setSelectedCoinId}
-        />
-      </div>
+      {siteSettings.marketShowGainersLosers && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <MoverCard
+            title="Top Gainers"
+            subtitle="Strongest 24-hour positive performers"
+            coins={topGainers}
+            variant="gainer"
+            loading={loading}
+            onSelectCoin={setSelectedCoinId}
+          />
+          <MoverCard
+            title="Top Losers"
+            subtitle="Largest 24-hour pullbacks"
+            coins={topLosers}
+            variant="loser"
+            loading={loading}
+            onSelectCoin={setSelectedCoinId}
+          />
+        </div>
+      )}
 
       {/* Search & Market Table Card */}
       <div className="rounded-2xl border border-slate-800/90 bg-[#0b152d]/95 shadow-xl shadow-slate-950/40">
@@ -629,7 +723,10 @@ export function MarketSection({
               <button
                 key={tab}
                 type="button"
-                onClick={() => setMarketTab(tab)}
+                onClick={() => {
+                  setMarketTab(tab);
+                  setCurrentPage(1);
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-t-lg px-4 py-2 text-xs font-semibold transition ${
                   marketTab === tab
                     ? 'border-b-2 border-emerald-400 text-emerald-300'
@@ -684,7 +781,7 @@ export function MarketSection({
               </button>
             ))}
             <span className="ml-1 text-xs font-medium text-slate-400">
-              {filteredAndSortedCoins.length} shown
+              {totalCoins} matching
             </span>
           </div>
 
@@ -693,7 +790,10 @@ export function MarketSection({
             <input
               type="search"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
               placeholder="Search coin name or symbol (e.g. BTC)..."
               aria-label="Search cryptocurrencies by name or symbol"
               className="w-full rounded-xl border border-slate-700/80 bg-[#071024] py-2.5 pl-10 pr-9 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/20"
@@ -701,7 +801,10 @@ export function MarketSection({
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setSearchQuery('');
+                  setCurrentPage(1);
+                }}
                 aria-label="Clear search"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-white"
               >
@@ -757,30 +860,43 @@ export function MarketSection({
                     {renderSortIcon('market_cap')}
                   </button>
                 </th>
-                <th className="py-3.5 pl-3 pr-5 text-right">7d Trend</th>
-                {sessionAddress && <th className="py-3.5 pr-3 text-center w-10" aria-label="Watchlist" />}
+                {siteSettings.marketShowSparklines && (
+                  <th className="py-3.5 pl-3 pr-5 text-right">7d Trend</th>
+                )}
+                {sessionAddress && <th className="w-10 py-3.5 pr-3 text-center" aria-label="Watchlist" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 text-sm">
               {loading && coins.length === 0 ? (
                 Array.from({ length: 8 }).map((_, idx) => (
                   <tr key={idx}>
-                    <td colSpan={sessionAddress ? 7 : 6} className="px-5 py-3.5">
+                    <td
+                      colSpan={
+                        5 +
+                        (siteSettings.marketShowSparklines ? 1 : 0) +
+                        (sessionAddress ? 1 : 0)
+                      }
+                      className="px-5 py-3.5"
+                    >
                       <div className="h-9 animate-pulse rounded-lg bg-slate-800/50" />
                     </td>
                   </tr>
                 ))
-              ) : filteredAndSortedCoins.length === 0 ? (
+              ) : paginatedCoins.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={sessionAddress ? 7 : 6}
+                    colSpan={
+                      5 +
+                      (siteSettings.marketShowSparklines ? 1 : 0) +
+                      (sessionAddress ? 1 : 0)
+                    }
                     className="px-6 py-12 text-center text-sm text-slate-400"
                   >
                     {emptyMessage}
                   </td>
                 </tr>
               ) : (
-                filteredAndSortedCoins.map((coin) => {
+                paginatedCoins.map((coin) => {
                   const isPositive = coin.priceChangePercentage24h >= 0;
                   const isSaved = watchlist.watchlistIds.has(coin.id);
                   const isPending = pendingStars.has(coin.id);
@@ -832,14 +948,16 @@ export function MarketSection({
                       <td className="px-3 py-3.5 text-right font-mono text-slate-200 tabular-nums">
                         {formatCompactUsd(coin.marketCap)}
                       </td>
-                      <td className="py-3.5 pl-3 pr-5">
-                        <div className="flex justify-end">
-                          <SparklineChart
-                            points={coin.sparkline7d}
-                            positive={isPositive}
-                          />
-                        </div>
-                      </td>
+                      {siteSettings.marketShowSparklines && (
+                        <td className="py-3.5 pl-3 pr-5">
+                          <div className="flex justify-end">
+                            <SparklineChart
+                              points={coin.sparkline7d}
+                              positive={isPositive}
+                            />
+                          </div>
+                        </td>
+                      )}
                       {sessionAddress && (
                         <td className="py-3.5 pr-3 text-center">
                           <StarButton
@@ -869,12 +987,12 @@ export function MarketSection({
                 />
               ))}
             </div>
-          ) : filteredAndSortedCoins.length === 0 ? (
+          ) : paginatedCoins.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-400">
               {emptyMessage}
             </div>
           ) : (
-            filteredAndSortedCoins.map((coin) => {
+            paginatedCoins.map((coin) => {
               const isPositive = coin.priceChangePercentage24h >= 0;
               const isSaved = watchlist.watchlistIds.has(coin.id);
               const isPending = pendingStars.has(coin.id);
@@ -888,37 +1006,37 @@ export function MarketSection({
                     onClick={() => setSelectedCoinId(coin.id)}
                     className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                   >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="w-7 shrink-0 font-mono text-xs text-slate-500">
-                      #{coin.marketCapRank}
-                    </span>
-                    <CoinAvatar
-                      src={coin.image}
-                      name={coin.name}
-                      symbol={coin.symbol}
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-white">
-                        {coin.name}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="w-7 shrink-0 font-mono text-xs text-slate-500">
+                        #{coin.marketCapRank}
+                      </span>
+                      <CoinAvatar
+                        src={coin.image}
+                        name={coin.name}
+                        symbol={coin.symbol}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-white">
+                          {coin.name}
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          {coin.symbol} · MCap {formatCompactUsd(coin.marketCap)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      <p className="font-mono text-sm font-semibold tabular-nums text-white">
+                        {formatUsdPrice(coin.currentPrice)}
                       </p>
-                      <p className="text-xs text-slate-400">
-                        {coin.symbol} · MCap {formatCompactUsd(coin.marketCap)}
+                      <p
+                        className={`mt-0.5 font-mono text-xs font-semibold tabular-nums ${
+                          isPositive ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {formatSignedPercent(coin.priceChangePercentage24h)}
                       </p>
                     </div>
-                  </div>
-
-                  <div className="shrink-0 text-right">
-                    <p className="font-mono text-sm font-semibold tabular-nums text-white">
-                      {formatUsdPrice(coin.currentPrice)}
-                    </p>
-                    <p
-                      className={`mt-0.5 font-mono text-xs font-semibold tabular-nums ${
-                        isPositive ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {formatSignedPercent(coin.priceChangePercentage24h)}
-                    </p>
-                  </div>
                   </button>
                   {sessionAddress && (
                     <StarButton
@@ -933,6 +1051,76 @@ export function MarketSection({
             })
           )}
         </div>
+
+        {/* Pagination & Load More Controls */}
+        {(totalCoins > 0 || (hasMoreFromApi && marketTab === 'all')) && (
+          <div className="flex flex-col gap-3 border-t border-slate-800/80 px-4 py-4 text-xs text-slate-300 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Showing{' '}
+                {totalCoins === 0 ? 0 : (safePage - 1) * pageSize + 1}–
+                {Math.min(safePage * pageSize, totalCoins)} of{' '}
+                <strong className="text-slate-100">{totalCoins}</strong> matching (
+                {coins.length}/{MAX_MARKET_COINS} loaded)
+              </span>
+
+              <label className="inline-flex items-center gap-1.5 text-slate-400">
+                <span>Per page:</span>
+                <select
+                  aria-label="Coins per page"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setUserPageSize(Number(e.target.value) as 25 | 50 | 100);
+                    setCurrentPage(1);
+                  }}
+                  className="rounded-lg border border-slate-700 bg-[#071024] px-2 py-1 text-xs text-slate-200 focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
+              </label>
+
+              {hasMoreFromApi && marketTab === 'all' && (
+                <button
+                  type="button"
+                  disabled={loadingMore || refreshing}
+                  onClick={() => void handleLoadMore()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 font-semibold text-emerald-300 transition hover:bg-emerald-500 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {loadingMore ? 'Loading more…' : 'Load More Coins'}
+                </button>
+              )}
+            </div>
+
+            {totalCoins > pageSize && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#071024] px-3 py-1.5 font-semibold text-slate-200 transition hover:border-emerald-400/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Prev
+                </button>
+                <span className="px-2 font-medium text-slate-300">
+                  Page {safePage} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#071024] px-3 py-1.5 font-semibold text-slate-200 transition hover:border-emerald-400/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <CoinDetailModal

@@ -3,21 +3,17 @@
  *
  * Endpoint selection by role:
  *   - 'admin'   → GET /api/admin/posts   (all statuses; requires server-side admin session)
- *   - 'premium' → GET /api/posts/member  (published only; requires Agent ID session)
- *   - 'visitor' → GET /api/posts         (published only; unauthenticated)
+ *   - 'member'  → GET /api/posts/member  (published only; requires Agent ID session)
+ *   - 'visitor' → GET /api/posts         (published only; public)
  *
  * Security:
  *   - Role is derived from the server-side session (useSession), never from localStorage.
  *   - Each endpoint is independently enforced by backend middleware.
  *   - On any error the hook returns an empty posts array and an error message.
- *   - When sessionAddress is null/undefined the hook makes NO network requests and
- *     returns an idle state — prevents demo-mode callers from touching backend APIs.
- *
- * Usage: only mount this hook when session.address is set (wallet authenticated).
  */
 
 import { useCallback, useEffect, useReducer } from 'react';
-import type { DemoRole, EditorialPost } from '../types/eventsNews';
+import type { EditorialPost } from '../types/eventsNews';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3001';
 
@@ -47,6 +43,7 @@ interface ApiPost {
   external_link_label: string | null;
   event_date: string | null;
   status: 'draft' | 'published';
+  source?: 'admin' | 'telegram';
   created_at: string;
   updated_at: string;
   published_at: string | null;
@@ -55,7 +52,7 @@ interface ApiPost {
 /** Shape for creating / updating a post. */
 export interface ApiPostPayload {
   title: string;
-  category: 'Event' | 'News' | 'Research';
+  category: 'Event' | 'News';
   summary: string;
   content: string;
   image_url?: string | null;
@@ -65,7 +62,7 @@ export interface ApiPostPayload {
   status: 'draft' | 'published';
 }
 
-/** Map backend snake_case fields to frontend camelCase EditorialPost. */
+/** Map backend snake_case fields to frontend camelCase EditorialPost (canonical imageUrl preserved). */
 function mapPost(p: ApiPost): EditorialPost {
   return {
     id: p.id,
@@ -78,19 +75,23 @@ function mapPost(p: ApiPost): EditorialPost {
     externalLinkLabel: p.external_link_label ?? 'Open External Resource',
     eventDate: p.event_date ?? '',
     status: p.status,
+    source: p.source === 'telegram' ? 'telegram' : 'admin',
     createdAt: p.created_at,
     updatedAt: p.updated_at,
     publishedAt: p.published_at,
   };
 }
 
-function endpointForRole(role: DemoRole): string {
+type EffectiveRole = 'admin' | 'member' | 'visitor';
+
+function endpointForRole(role: EffectiveRole): string {
   if (role === 'admin') return `${API_BASE}/api/admin/posts`;
-  if (role === 'premium') return `${API_BASE}/api/posts/member`;
+  if (role === 'member') return `${API_BASE}/api/posts/member`;
   return `${API_BASE}/api/posts`;
 }
 
 type FetchAction =
+  | { type: 'start' }
   | { type: 'refresh' }
   | { type: 'success'; posts: EditorialPost[] }
   | { type: 'error'; message: string };
@@ -104,6 +105,8 @@ interface FetchState {
 
 function fetchReducer(state: FetchState, action: FetchAction): FetchState {
   switch (action.type) {
+    case 'start':
+      return { ...state, loading: true, error: null };
     case 'refresh':
       return { ...state, loading: true, error: null, tick: state.tick + 1 };
     case 'success':
@@ -113,10 +116,10 @@ function fetchReducer(state: FetchState, action: FetchAction): FetchState {
   }
 }
 
-export function useApiPosts(role: DemoRole, sessionAddress: string | undefined): UseApiPostsReturn {
+export function useApiPosts(role: EffectiveRole, sessionLoading: boolean): UseApiPostsReturn {
   const [state, dispatch] = useReducer(fetchReducer, {
     posts: [],
-    loading: false,
+    loading: true,
     error: null,
     tick: 0,
   });
@@ -124,12 +127,11 @@ export function useApiPosts(role: DemoRole, sessionAddress: string | undefined):
   const refresh = useCallback(() => dispatch({ type: 'refresh' }), []);
 
   useEffect(() => {
-    // Guard: do NOT make any backend request when no wallet session is active.
-    // This ensures demo-mode localStorage path never touches the real API.
-    if (!sessionAddress) return;
+    if (sessionLoading) return;
 
     let cancelled = false;
     const controller = new AbortController();
+    dispatch({ type: 'start' });
 
     fetch(endpointForRole(role), { credentials: 'include', signal: controller.signal })
       .then(async (res) => {
@@ -140,7 +142,7 @@ export function useApiPosts(role: DemoRole, sessionAddress: string | undefined):
             res.status === 401
               ? 'Session expired. Please sign in again.'
               : res.status === 403
-                ? 'Access denied. Agent ID membership required.'
+                ? 'Access denied. Agent ID verification required.'
                 : (body.error ?? `Server error (${res.status}).`);
           dispatch({ type: 'error', message });
           return;
@@ -151,14 +153,14 @@ export function useApiPosts(role: DemoRole, sessionAddress: string | undefined):
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof Error && err.name === 'AbortError') return;
-        dispatch({ type: 'error', message: 'Could not reach server. Check your connection.' });
+        dispatch({ type: 'error', message: 'Backend service is currently unavailable.' });
       });
 
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [state.tick, role, sessionAddress]);
+  }, [state.tick, role, sessionLoading]);
 
   const createPost = useCallback(async (values: ApiPostPayload) => {
     const res = await fetch(`${API_BASE}/api/admin/posts`, {

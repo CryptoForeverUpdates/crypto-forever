@@ -1,6 +1,9 @@
 ﻿# USER TESTING GUIDE
 **Crypto Forever — QA Testing Documentation**
-*Last Updated: 2026-11-26T22:56 UTC+6 | Run 2 — Resumed from checkpoint*
+*Last Updated: 2026-12-07*
+
+> [!NOTE]
+> **Sections 1–2 below are a `2026-11-26` historical snapshot** recorded prior to the removal of Premium, Demo roles, and Research and the addition of About, Site Settings, and Telegram Channel CMS. See Section 3 for updated manual test procedures and [docs/HACKATHON_READINESS.md](docs/HACKATHON_READINESS.md) for current readiness status.
 
 ---
 
@@ -86,12 +89,12 @@ The user is actively viewing `http://localhost:5173/` (confirmed by active docum
 ## 3. Manual Testing Guide
 
 > [!IMPORTANT]
-> The following tests **must be completed manually** by the owner using MetaMask with the admin wallet `0x0d4f3635556B77583EFd1ad7a2462574E9879cd6`.
+> The following manual checks **must be completed manually** by the project owner using MetaMask with an admin wallet address listed in `ADMIN_ADDRESSES` (`backend/.env`).
 
 ### 3.1 Prerequisites
 
 1. Install MetaMask browser extension
-2. Import or connect admin wallet `0x0d4f3635556B77583EFd1ad7a2462574E9879cd6`
+2. Import or connect your configured admin wallet (`<YOUR_ADMIN_WALLET_ADDRESS>`)
 3. Configure MetaMask for BNB Smart Chain (Chain ID: 56)
 4. Start local servers:
    ```powershell
@@ -101,7 +104,7 @@ The user is actively viewing `http://localhost:5173/` (confirmed by active docum
 
    # Terminal 2 (frontend)
    cd c:\Users\UseR\Desktop\crypto-forever
-   npx vite
+   npm run dev
    ```
 
 ---
@@ -119,9 +122,9 @@ The user is actively viewing `http://localhost:5173/` (confirmed by active docum
 
 **Expected Results:**
 - [ ] Wallet address displayed in navbar
-- [ ] `name.ai` Agent ID handle displayed (if admin wallet has one)
-- [ ] Admin button (shield icon, amber color) appears in navbar
-- [ ] `GET /api/auth/session` returns `{"address":"0x0d4f...","isAdmin":true}`
+- [ ] Agent ID status displays `verified` (with handle) or `unverified` (`unavailable` if RPC fails)
+- [ ] Admin button (shield icon, amber color) appears in navbar for `ADMIN_ADDRESSES` wallets
+- [ ] `GET /api/auth/session` returns `{"address":"0x...","isAdmin":true,...}`
 
 **Pass Criteria:** Admin button visible, session shows `isAdmin: true`
 
@@ -135,8 +138,8 @@ The user is actively viewing `http://localhost:5173/` (confirmed by active docum
 3. URL should change to `/admin`
 
 **Expected Results:**
-- [ ] Admin Dashboard renders with 5-tab sidebar: Overview, Posts, Events & News, Research Briefings, Agent ID Activity
-- [ ] Overview tab shows metrics (post counts, event count, research count)
+- [ ] Admin Dashboard renders with 6 tabs: Overview, Posts, Events & News, Telegram Sync, Site Settings, Agent ID Activity
+- [ ] Overview tab shows published/draft/event & news counts
 - [ ] Recent updates table visible
 
 ---
@@ -146,29 +149,27 @@ The user is actively viewing `http://localhost:5173/` (confirmed by active docum
 **Steps:**
 1. In Admin Dashboard, click "Posts" tab
 2. Click "New Post" button
-3. Fill in: Title, Category (Event/News/Research), Summary, Content, Image URL (optional)
+3. Fill in: Title, Category (`Event` or `News`), Summary, Content, Image URL (optional — `https://`/`http://` URL only; local file uploads are unavailable)
 4. Click "Save Draft" → verify post appears with "Draft" status
 5. Click "Publish" → verify status changes to "Published"
-6. Navigate to Market Page → Events & News → verify post appears publicly
+6. Navigate to Events & News (`/events-news`) → verify post appears publicly
 7. Return to Admin → Posts → click "Edit" → change title → "Save"
 8. Click "Unpublish" → verify status returns to "Draft"
 9. Click "Delete" → confirm dialog → verify post removed
 
-**Pass Criteria:** All CRUD operations complete without errors; published posts appear on public site
+**Pass Criteria:** All CRUD operations complete without errors; published posts appear on public site and drafts remain hidden from visitors
 
 ---
 
-### 3.5 TC-04: Research Briefings + Agent ID Gate
+### 3.5 TC-04: Site Settings & Telegram Sync Panel
 
 **Steps:**
-1. Admin Dashboard → "Research Briefings" tab
-2. Create briefing with "Require Agent ID" checked → Publish
-3. Navigate to Research section — verify content is gated (teaser only)
-4. Create second briefing with "Require Agent ID" **unchecked** → Publish
-5. Navigate to Research — verify second briefing is fully readable
-6. Delete both test briefings
+1. In Admin Dashboard, open the **Site Settings** tab
+2. Update the Website Announcement Banner and click **Save Settings**
+3. Navigate back to Market (`/`) and verify the banner updates (`GET /api/settings`)
+4. Open the **Telegram Sync** tab and confirm webhook/channel/media configuration status and sync logs load (`GET /api/admin/telegram/status`)
 
-**Pass Criteria:** Agent ID gated briefing shows lock/teaser; public briefing fully readable
+**Pass Criteria:** Site settings persist and render publicly; Telegram sync status panel reports accurate backend config state
 
 ---
 
@@ -186,17 +187,15 @@ The user is actively viewing `http://localhost:5173/` (confirmed by active docum
 
 ---
 
-### 3.7 TC-06: Premium Banner Click
+### 3.7 TC-06: About Page & Agent ID Disclosure
 
 **Steps:**
-1. Navigate to `http://localhost:5173` (Market page)
-2. Verify premium banner is visible at the top
-3. Click the banner
+1. Click **About** in the navbar (or footer link)
+2. Verify URL navigates to `/about`
 
 **Expected Results:**
-- [ ] Browser navigates to `/premium`
-- [ ] Premium page renders with Crypto Forever branding
-- [ ] No `$1`, `150%`, or financial promise text visible
+- [ ] Displays Crypto Forever project identity, slogan, GitHub/website links, and SPACE ID Agent ID contract details (`0x60b9262456de011f7d15a54cdd8c48baaa8b022f`)
+- [ ] Clearly discloses read-only `balanceOf(address)` scope and absence of paid memberships or token transfers
 
 ---
 
@@ -207,11 +206,10 @@ The user is actively viewing `http://localhost:5173/` (confirmed by active docum
 2. Test at: 375px (iPhone SE), 390px (iPhone 14), 768px (iPad)
 
 **Check on each breakpoint:**
-- [ ] Navbar: hamburger menu appears on mobile
-- [ ] Market table: scrollable horizontally or stacked
-- [ ] Premium banner: readable, not overflowing
-- [ ] Admin Dashboard: sidebar collapses or adapts
-- [ ] Text: no overflow or truncation issues
+- [ ] Navbar: hamburger menu appears on mobile with Market, Events & News, About, WalletConnect
+- [ ] Market section: responsive card view renders cleanly without horizontal clipping
+- [ ] Admin Dashboard: tabs and tables adapt without layout overflow
+- [ ] Text: no overlapping or clipped controls
 
 ---
 

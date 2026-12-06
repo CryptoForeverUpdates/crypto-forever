@@ -110,7 +110,7 @@ export function CoinDetailModal({ coin, onClose }: CoinDetailModalProps) {
             <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-400">
               <span>7-Day Price Trend</span>
               <span className={isPositive ? 'text-emerald-300' : 'text-rose-300'}>
-                Live Sparkline
+                7d Sparkline
               </span>
             </div>
             <div className="flex justify-center overflow-hidden">

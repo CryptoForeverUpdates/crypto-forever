@@ -1,6 +1,9 @@
 # PRODUCTION DEPLOYMENT GUIDE
 **Crypto Forever — Full-Stack Production Deployment**
-*Last Updated: 2026-11-26*
+*Last Updated: 2026-12-07*
+
+> [!NOTE]
+> Verify repository ownership (`https://github.com/CryptoForeverUpdates/crypto-forever`) and keep `backend/.env` and SQLite database files private and outside version control. Check [docs/HACKATHON_READINESS.md](docs/HACKATHON_READINESS.md) for current readiness gaps before deploying.
 
 ---
 
@@ -37,7 +40,7 @@ npm install -g pm2
 ## 2. Clone & Install
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/crypto-forever.git /srv/crypto-forever
+git clone https://github.com/CryptoForeverUpdates/crypto-forever.git /srv/crypto-forever
 cd /srv/crypto-forever
 
 # Install frontend deps
@@ -69,19 +72,20 @@ HOST=127.0.0.1
 NODE_ENV=production
 
 # ── Database ─────────────────────────────────────────────────
-# Use an absolute path on the server for persistence
+# Use an absolute path on persistent storage (do NOT use ephemeral disks)
 SQLITE_DB_PATH=/srv/crypto-forever/backend/data/crypto_forever.db
 
 # ── Security ─────────────────────────────────────────────────
-# Generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-COOKIE_SECRET=YOUR_64_HEX_CHARACTER_SECRET_HERE
+# PLACEHOLDER: Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+COOKIE_SECRET=<REPLACE_WITH_64_HEX_CHARACTER_SECRET>
 COOKIE_SECURE=true
+# Use strict/lax for same-origin/same-site; use none for cross-site frontend/backend origins
 COOKIE_SAME_SITE=strict
 
 # ── CORS & SIWE ───────────────────────────────────────────────
-CORS_ORIGINS=https://YOUR_DOMAIN.com
-SIWE_DOMAIN=YOUR_DOMAIN.com
-SIWE_URI=https://YOUR_DOMAIN.com
+CORS_ORIGINS=https://<REPLACE_WITH_YOUR_DOMAIN>
+SIWE_DOMAIN=<REPLACE_WITH_YOUR_DOMAIN>
+SIWE_URI=https://<REPLACE_WITH_YOUR_DOMAIN>
 SIWE_CHAIN_ID=56
 
 # ── BNB Chain RPC ─────────────────────────────────────────────
@@ -90,13 +94,18 @@ BSC_RPC_URL=https://bsc-rpc.publicnode.com
 
 # ── Agent ID ─────────────────────────────────────────────────
 AGENT_ID_REGISTRY_ADDRESS=0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F
-# Your deployed project contract address (required for hackathon)
-PARTICIPATING_CONTRACT_ADDRESSES=0xYOUR_PROJECT_CONTRACT_ADDRESS
+# PLACEHOLDER: Deployed project contract address (if deployed to mainnet)
+PARTICIPATING_CONTRACT_ADDRESSES=<REPLACE_WITH_DEPLOYED_CONTRACT_ADDRESS>
 AGENT_ID_ACTIVITY_LOOKBACK_BLOCKS=5000
 
 # ── Admin ─────────────────────────────────────────────────────
-# Comma-separated; lowercase; no spaces
-ADMIN_ADDRESSES=0x0d4f3635556b77583efd1ad7a2462574e9879cd6
+# PLACEHOLDER: Comma-separated lowercase 0x... admin wallet addresses (empty denies all admin access)
+ADMIN_ADDRESSES=<REPLACE_WITH_ADMIN_WALLET_ADDRESS>
+
+# ── Telegram Channel CMS (server-side only, optional) ────────
+TELEGRAM_BOT_TOKEN=<REPLACE_WITH_BOT_TOKEN>
+TELEGRAM_WEBHOOK_SECRET=<REPLACE_WITH_WEBHOOK_SECRET>
+TELEGRAM_ALLOWED_CHANNEL_ID=<REPLACE_WITH_CHANNEL_ID>
 
 # ── Session ───────────────────────────────────────────────────
 SESSION_TTL_HOURS=24
@@ -107,7 +116,7 @@ SESSION_TTL_HOURS=24
 
 ### 3.2 Frontend Environment
 
-The frontend is a static SPA — it uses no `.env` at runtime. All API calls go to `/api` via the reverse proxy. No frontend environment file is needed.
+When serving frontend and backend under the same origin behind a reverse proxy, build-time `VITE_API_URL` can match the `/api` origin (or empty if proxied). When hosting the SPA on a separate origin (such as Vercel or a separate static site host), set `VITE_API_URL=https://<REPLACE_WITH_BACKEND_URL>` at Vite build time (`COOKIE_SAME_SITE=none` required on backend).
 
 ---
 
@@ -140,7 +149,7 @@ chown -R deploy:deploy /srv/crypto-forever/backend/data
 The SQLite database will be auto-created and migrated on first backend startup.
 
 > [!WARNING]
-> **Back up `/srv/crypto-forever/backend/data/crypto_forever.db` regularly.** This file contains all posts, research, events, sessions, watchlists, and nonces.
+> **Back up `/srv/crypto-forever/backend/data/crypto_forever.db` regularly.** This file contains all posts, events, site settings, Telegram sync state/logs, sessions, watchlists, and nonces.
 
 ---
 

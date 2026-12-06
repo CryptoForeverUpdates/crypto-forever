@@ -1,5 +1,8 @@
 ﻿# Crypto Forever — Final Readiness Report
 
+> [!NOTE]
+> **Historical Snapshot (2026-11-26) — Superseded as of 2026-12-07:** Pre-dates removal of Demo Mode, Premium, and Research, and addition of About, Site Settings, and Telegram Channel CMS. See [README.md](README.md) and [docs/HACKATHON_READINESS.md](docs/HACKATHON_READINESS.md) for current repository status.
+
 **Date:** 2026-11-26
 **Workspace:** `c:\Users\UseR\Desktop\crypto-forever`
 **Important Notice:** **This project has NOT been independently security-audited and is NOT production-ready for handling real funds or financial decisions.**

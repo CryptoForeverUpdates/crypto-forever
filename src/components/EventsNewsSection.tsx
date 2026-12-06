@@ -7,7 +7,6 @@ import {
   Eye,
   Newspaper,
   Plus,
-  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -16,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  DemoRole,
   EditorialPost,
   PostCategory,
   PostFormValues,
@@ -26,20 +24,19 @@ import { formatDateTime, formatEventDate } from '../utils/formatters';
 import { sanitizeExternalUrl } from '../utils/urlSafety';
 import { PostDetailModal } from './PostDetailModal';
 import { PostEditorModal } from './PostEditorModal';
-import { PremiumDemoGate } from './PremiumDemoGate';
 import { SafePostImage } from './SafePostImage';
 
+/** Effective role comes exclusively from the server-side session. */
+type EffectiveRole = 'admin' | 'member' | 'visitor';
+
 interface EventsNewsSectionProps {
-  demoRole: DemoRole;
-  /** True when rendering with a live wallet session (backend data). */
-  isLiveMode: boolean;
-  onChangeRole: (role: DemoRole) => void;
+  effectiveRole: EffectiveRole;
   posts: EditorialPost[];
-  /** True while the initial API fetch is in-flight (live mode only). */
+  /** True while the initial API fetch is in-flight. */
   apiLoading: boolean;
-  /** Error from the backend posts fetch, if any (live mode only). */
+  /** Error from the backend posts fetch, if any. */
   apiError: string | null;
-  /** Re-fetch posts from the backend (live mode only). */
+  /** Re-fetch posts from the backend. */
   onRefreshApi: () => void;
   storageError: string | null;
   onDismissStorageError: () => void;
@@ -54,9 +51,7 @@ type CategoryFilter = 'All' | PostCategory;
 type AdminStatusFilter = 'all' | PostStatus;
 
 export function EventsNewsSection({
-  demoRole,
-  isLiveMode,
-  onChangeRole,
+  effectiveRole,
   posts,
   apiLoading,
   apiError,
@@ -67,7 +62,6 @@ export function EventsNewsSection({
   onUpdatePost,
   onTogglePublish,
   onDeletePost,
-  onResetPosts,
 }: EventsNewsSectionProps) {
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('All');
   const [statusFilter, setStatusFilter] = useState<AdminStatusFilter>('all');
@@ -78,21 +72,15 @@ export function EventsNewsSection({
   const [editingPost, setEditingPost] = useState<EditorialPost | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const isAdmin = demoRole === 'admin';
+  const isAdmin = effectiveRole === 'admin';
 
   // Enforce strict role visibility before any filtering or modal lookup.
+  // Admin sees all posts (including drafts). Public/members see published only.
   const roleAllowedPosts = useMemo(() => {
-    if (demoRole === 'visitor') {
-      return [];
-    }
     return isAdmin ? posts : posts.filter((post) => post.status === 'published');
-  }, [demoRole, isAdmin, posts]);
+  }, [isAdmin, posts]);
 
   const visiblePosts = useMemo(() => {
-    if (demoRole === 'visitor') {
-      return [];
-    }
-
     const normalizedSearch = searchQuery.trim().toLowerCase();
 
     return roleAllowedPosts
@@ -117,16 +105,16 @@ export function EventsNewsSection({
         const dateB = new Date(b.publishedAt ?? b.updatedAt).getTime();
         return dateB - dateA;
       });
-  }, [demoRole, isAdmin, roleAllowedPosts, categoryFilter, statusFilter, searchQuery]);
+  }, [isAdmin, roleAllowedPosts, categoryFilter, statusFilter, searchQuery]);
 
-  // Derived from roleAllowedPosts so switching Admin -> Premium immediately hides any open Draft.
+  // Derived from roleAllowedPosts so switching roles immediately hides any open Draft.
   const activeReadingPost = useMemo(() => {
     if (!readingPostId) return null;
     return roleAllowedPosts.find((post) => post.id === readingPostId) ?? null;
   }, [readingPostId, roleAllowedPosts]);
 
-  // ── API loading state (live mode only) ───────────────────────────────────
-  if (apiLoading && demoRole !== 'visitor') {
+  // ── API loading state ───────────────────────────────────────────────────────
+  if (apiLoading) {
     return (
       <div className="flex flex-col items-center justify-center gap-3 py-28">
         <span className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-400 border-t-transparent" />
@@ -135,8 +123,8 @@ export function EventsNewsSection({
     );
   }
 
-  // ── API fetch error state (live mode only) ───────────────────────────────
-  if (apiError && demoRole !== 'visitor') {
+  // ── API fetch error state ───────────────────────────────────────────────────
+  if (apiError) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 py-20">
         <AlertTriangle className="h-10 w-10 text-amber-400" />
@@ -152,16 +140,6 @@ export function EventsNewsSection({
           Retry
         </button>
       </div>
-    );
-  }
-
-  // Strict non-premium visitor isolation: zero posts, headlines, previews, or images are rendered.
-  if (demoRole === 'visitor') {
-    return (
-      <PremiumDemoGate
-        onActivatePremium={() => onChangeRole('premium')}
-        onActivateAdmin={() => onChangeRole('admin')}
-      />
     );
   }
 
@@ -197,12 +175,17 @@ export function EventsNewsSection({
             {isAdmin ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/15 px-3 py-1 text-xs font-bold text-amber-200">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                {isLiveMode ? 'Admin · Full Editorial Control' : 'Admin Demo Studio · Full Editorial Control'}
+                Admin · Full Editorial Control
+              </span>
+            ) : effectiveRole === 'member' ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                Agent ID Verified
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300">
-                <Sparkles className="h-3.5 w-3.5" />
-                {isLiveMode ? 'Premium Member · Agent ID Verified' : 'Premium Demo Member · Read-Only Access'}
+                <Newspaper className="h-3.5 w-3.5" />
+                Public Feed · Free Access
               </span>
             )}
             <span className="rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-300">
@@ -219,27 +202,12 @@ export function EventsNewsSection({
           <p className="max-w-2xl text-sm text-slate-400">
             {isAdmin
               ? 'Create, edit, publish, or delete briefings with custom cover imagery and verified external resources.'
-              : isLiveMode
-                ? 'Exclusive crypto events, institutional news briefings, and research notes curated for verified Agent ID members.'
-                : 'Exclusive published crypto events, institutional news briefings, and research notes curated for Premium Demo members.'}
+              : 'Curated crypto events, ecosystem updates, and news briefings.'}
           </p>
         </div>
 
         {isAdmin && (
           <div className="flex flex-wrap items-center gap-2.5">
-            {!isLiveMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmDeleteId(null);
-                  onResetPosts();
-                }}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-[#071024] px-3.5 py-2.5 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset Demo Posts
-              </button>
-            )}
             <button
               type="button"
               onClick={openCreateModal}
@@ -252,7 +220,7 @@ export function EventsNewsSection({
         )}
       </div>
 
-      {/* Storage Quota Warning (Admin) */}
+      {/* Storage / API Write Warning (Admin) */}
       {isAdmin && storageError && (
         <div
           role="alert"
@@ -276,7 +244,7 @@ export function EventsNewsSection({
       {/* Filters & Search Toolbar */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-800/90 bg-[#0b152d] p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
-          {(['All', 'Event', 'News', 'Research'] as const).map((cat) => (
+          {(['All', 'Event', 'News'] as const).map((cat) => (
             <button
               key={cat}
               type="button"
@@ -373,9 +341,16 @@ export function EventsNewsSection({
 
                 <div className="flex flex-1 flex-col p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                      {post.category}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                        {post.category}
+                      </span>
+                      {post.source === 'telegram' && (
+                        <span className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                          Telegram
+                        </span>
+                      )}
+                    </div>
 
                     {isAdmin && (
                       <span

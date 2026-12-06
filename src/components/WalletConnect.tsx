@@ -74,7 +74,7 @@ export function WalletConnect({ session, onAuthChange }: WalletConnectProps) {
     isCoolingDown: isSwitchCoolingDown,
     error: switchChainError,
   } = useSafeSwitchChain();
-  const { status: authStatus, error: authError, login, logout, clearError: clearAuthError } =
+  const { status: authStatus, error: authError, rpcWarning, login, logout, clearError: clearAuthError } =
     useAuth(onAuthChange);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -318,7 +318,7 @@ export function WalletConnect({ session, onAuthChange }: WalletConnectProps) {
                     </p>
                     <p className="text-[11px] text-slate-300">
                       Note: Embedded preview browsers do not expose wallet extensions.
-                      You can still browse Market, public Research teasers, and Demo Mode.
+                      You can still browse the Market section without a wallet.
                     </p>
                   </div>
                 )}
@@ -443,11 +443,17 @@ export function WalletConnect({ session, onAuthChange }: WalletConnectProps) {
   if (session.address) {
     const display = session.agentIdHandle ?? truncateAddress(session.address);
     const hasAgentId = session.agentIdHandle !== null;
+    const isUnavailable =
+      session.agentIdStatus === 'unavailable' ||
+      session.sessionUnavailable ||
+      Boolean(rpcWarning);
+    const isPending = session.agentIdStatus === 'pending';
 
     return (
       <div className="flex shrink-0 items-center gap-2">
         {/* Identity badge */}
         <div
+          title={rpcWarning ?? (session.agentIdHandle ?? session.address)}
           className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-xs font-semibold ${
             hasAgentId
               ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
@@ -464,7 +470,7 @@ export function WalletConnect({ session, onAuthChange }: WalletConnectProps) {
           </span>
           {!hasAgentId && (
             <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
-              No Agent ID
+              {isPending ? 'Pending' : isUnavailable ? 'Pending Check' : 'No Agent ID'}
             </span>
           )}
         </div>

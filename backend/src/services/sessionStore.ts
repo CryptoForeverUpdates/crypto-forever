@@ -8,10 +8,13 @@ import { randomBytes } from 'node:crypto';
 import { loadEnv } from '../config/env.js';
 import { getDb } from '../db/schema.js';
 
+export type AgentIdVerificationStatus = 'verified' | 'unverified' | 'unavailable';
+
 export interface SessionData {
   id: string;
   address: string;
   agentIdHandle: string | null;
+  agentIdStatus: AgentIdVerificationStatus;
   isAdmin: boolean;
   createdAt: Date;
   expiresAt: Date;
@@ -21,6 +24,7 @@ interface SessionRow {
   id: string;
   address: string;
   agent_id_handle: string | null;
+  agent_id_status: string | null;
   is_admin: number;
   created_at: number;
   expires_at: number;
@@ -35,6 +39,7 @@ export function createSession(
   address: string,
   agentIdHandle: string | null,
   isAdmin: boolean,
+  agentIdStatus: AgentIdVerificationStatus = agentIdHandle ? 'verified' : 'unverified',
 ): SessionData {
   const db = getDb();
   const id = randomBytes(16).toString('hex');
@@ -42,18 +47,24 @@ export function createSession(
   const expiresAt = createdAt + ttlMs();
 
   db.prepare(
-    `INSERT INTO sessions (id, address, agent_id_handle, is_admin, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  ).run(id, address.toLowerCase(), agentIdHandle, isAdmin ? 1 : 0, createdAt, expiresAt);
+    `INSERT INTO sessions (id, address, agent_id_handle, agent_id_status, is_admin, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, address.toLowerCase(), agentIdHandle, agentIdStatus, isAdmin ? 1 : 0, createdAt, expiresAt);
 
   return {
     id,
     address: address.toLowerCase(),
     agentIdHandle,
+    agentIdStatus,
     isAdmin,
     createdAt: new Date(createdAt),
     expiresAt: new Date(expiresAt),
   };
+}
+
+function normalizeStatus(raw: string | null, handle: string | null): AgentIdVerificationStatus {
+  if (raw === 'verified' || raw === 'unverified' || raw === 'unavailable') return raw;
+  return handle ? 'verified' : 'unverified';
 }
 
 export function getSession(sessionId: string): SessionData | null {
@@ -67,10 +78,12 @@ export function getSession(sessionId: string): SessionData | null {
     return null;
   }
 
+  const handle = row.agent_id_handle ?? null;
   return {
     id: row.id,
     address: row.address,
-    agentIdHandle: row.agent_id_handle ?? null,
+    agentIdHandle: handle,
+    agentIdStatus: normalizeStatus(row.agent_id_status, handle),
     isAdmin: row.is_admin === 1,
     createdAt: new Date(row.created_at),
     expiresAt: new Date(row.expires_at),

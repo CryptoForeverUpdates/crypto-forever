@@ -1,5 +1,8 @@
 ﻿# Phase 6 Report — Demo Readiness & Hackathon Preparation
 
+> [!NOTE]
+> **Historical Snapshot (2026-11-26) — Superseded as of 2026-12-07:** Pre-dates removal of Demo Mode, Premium, and Research, and addition of About, Site Settings, and Telegram Channel CMS. See [README.md](README.md) and [docs/HACKATHON_READINESS.md](docs/HACKATHON_READINESS.md) for current repository status.
+
 **Date:** 2026-11-26
 **Scope:** Audit fixes F-01, F-02, F-03, F-04, F-05, H-04, documentation alignment, and hackathon requirements research.
 **Important Notice:** **This project has NOT been independently security-audited.** Do not use it to handle real funds, custody assets, or make financial decisions.

@@ -1,16 +1,16 @@
-# Phase 2B/3 — Render Preview Deployment Guide
+# Render Preview Deployment Guide
 
 **Project:** Crypto Forever
 **Repository:** https://github.com/CryptoForeverUpdates/crypto-forever
-**Latest commit:** `7ddeb97`
-**Purpose:** Step-by-step guide to deploy a **FREE PREVIEW** on Render.
+**Purpose:** Step-by-step guide to configure a **FREE PREVIEW** deployment on Render.
 
 > [!IMPORTANT]
-> **This is a PREVIEW deployment guide only.**
-> The free tier uses an **ephemeral SQLite database** — all data (sessions, watchlists,
-> posts) resets on every restart or redeploy. Use disposable demo data only.
-> Never store real user data, real wallet addresses beyond your own admin address,
-> or any financial information in this preview environment.
+> **This is a PREVIEW deployment guide only — NOT a production-ready setup.**
+> The Render free tier uses an **ephemeral SQLite filesystem** — all data (sessions,
+> watchlists, Events & News posts, site settings, and Telegram sync state/logs) resets on
+> every restart, redeploy, or 15-minute inactivity sleep/wake cycle. Do **not** rely on
+> Render Free SQLite for persistent user data. See [docs/HACKATHON_READINESS.md](docs/HACKATHON_READINESS.md)
+> for required persistent disk or PostgreSQL decisions.
 
 > [!CAUTION]
 > **COOKIE_SECRET must be set by a responsible adult.**
@@ -55,14 +55,14 @@ Before opening Render:
 
 - [ ] GitHub account: `CryptoForeverUpdates` with the repo connected
 - [ ] Render account created at https://render.com (free, no credit card for static + web service)
-- [ ] Latest commit `b7e0572` is on the `main` branch (verify at GitHub)
-- [ ] `COOKIE_SECRET` **generated offline** by a responsible adult:
+- [ ] Target release commit pushed cleanly to `main` on GitHub
+- [ ] `COOKIE_SECRET` **generated offline** by an authorized owner:
   ```
   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
   ```
   Result will be a 64-character hex string. Store it securely — do not share it.
 - [ ] Your admin wallet address ready in lowercase `0x...` format
-- [ ] You understand all data resets on restart — this is demo-only
+- [ ] You understand all SQLite data resets on restart/sleep in Free tier — this preview setup is non-persistent
 
 ---
 
@@ -107,7 +107,10 @@ Set in **Render dashboard → Environment** after the service is created.
 | `BSC_RPC_URL` | `https://bsc-rpc.publicnode.com` | Pre-set in render.yaml — verify |
 | `AGENT_ID_REGISTRY_ADDRESS` | `0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F` | Pre-set in render.yaml — verify |
 | `SQLITE_DB_PATH` | `./data/crypto_forever.db` | Pre-set — ephemeral on free tier |
-| `ADMIN_ADDRESSES` | *(your wallet address, lowercase)* | Optional — leave empty to disable admin panel. Wallet addresses are public on-chain; this is a configuration value, not a private credential. Do not put someone else's address here. |
+| `ADMIN_ADDRESSES` | *(PLACEHOLDER: your lowercase `0x...` wallet)* | Optional — empty denies all admin access (`403`). Set only trusted admin wallet addresses. |
+| `TELEGRAM_BOT_TOKEN` | *(PLACEHOLDER: optional BotFather token)* | Optional — only needed if enabling Telegram media proxy (`/api/media/telegram/:fileId`). |
+| `TELEGRAM_WEBHOOK_SECRET` | *(PLACEHOLDER: optional secret token)* | Optional — required alongside `TELEGRAM_ALLOWED_CHANNEL_ID` for `/api/telegram/webhook`. |
+| `TELEGRAM_ALLOWED_CHANNEL_ID` | *(PLACEHOLDER: optional `-100...` channel ID)* | Optional — restricts webhook sync strictly to one authorized channel. |
 
 #### ② Required — set AFTER the frontend URL is known (Step 3)
 
@@ -198,10 +201,11 @@ You will need this URL in Step 3 (frontend build) and Step 4 (CORS/SIWE config).
 
 After the frontend deploys, test direct URL access:
 
-- `https://crypto-forever-frontend.onrender.com/premium` → should load the app (not 404)
-- `https://crypto-forever-frontend.onrender.com/admin` → should load the app (not 404)
+- `https://<REPLACE_WITH_FRONTEND_HOSTNAME>/events-news` → should load the app (not 404)
+- `https://<REPLACE_WITH_FRONTEND_HOSTNAME>/about` → should load the app (not 404)
+- `https://<REPLACE_WITH_FRONTEND_HOSTNAME>/admin` → should load the app (not 404)
 
-The `public/_redirects` file (`/* /index.html 200`) handles these rewrites on Render Static Sites.
+Both `public/_redirects` and `render.yaml` SPA rewrite rules serve `index.html` for client routes on Render Static Sites.
 
 ---
 
@@ -252,7 +256,7 @@ like two subdomains of the same site.
 All authenticated API calls use `credentials: 'include'`:
 
 ```ts
-fetch(`${API_BASE}/api/session`, { credentials: 'include' })
+fetch(`${API_BASE}/api/auth/session`, { credentials: 'include' })
 ```
 
 | `COOKIE_SAME_SITE` | Behaviour on cross-site requests |
@@ -355,41 +359,42 @@ SIWE_URI    = https://crypto-forever-frontend.onrender.com ← frontend full ori
 | Service update (new commit) | Database recreated from scratch |
 
 **What happens on startup** (from `backend/src/db/schema.ts`):
-- Tables are created if they do not exist
-- 3 demo posts auto-seeded (`seedPostsIfEmpty`)
-- 1 sample research briefing auto-seeded (`seedResearchIfEmpty`)
+- Tables are created if they do not exist (`sessions`, `nonces`, `posts`, `watchlists`, `site_settings`, `telegram_updates`, `telegram_sync_logs`)
+- Initial sample posts and site settings are seeded only if empty (`seedPostsIfEmpty`, `seedSiteSettingsIfEmpty`)
 
-**User data that is lost:**
+**User data that is lost on Render Free restarts/sleep:**
 - All user sessions (users must re-login after every restart)
-- All watchlists
-- Any admin-created posts or research beyond the demo seeds
+- All personal watchlists
+- Any admin-created posts, site settings changes, or Telegram-synced posts/tombstones/logs
 
-**This is acceptable for a demo preview. Never deploy to this configuration with real users.**
+**Never deploy this ephemeral configuration for real production users.**
 
-For persistent storage, attach a Render Persistent Disk (`/data` mount path) and set:
+For persistent storage, attach a Render Persistent Disk (`/data` mount path on a paid `starter` or higher plan) and set:
 ```
 SQLITE_DB_PATH=/data/crypto_forever.db
 ```
-(Paid add-on — not applicable to free preview.)
+(Or migrate to a managed PostgreSQL database before production launch.)
 
 ---
 
 ## Post-Deployment Verification Checklist
 
-After both services are live and all environment variables are set:
+After both services are live and all environment variables are set (note: [render.yaml](render.yaml) ships with `REPLACE_WITH_*` placeholders until configured in the Render dashboard):
 
 ### Backend checks
 
-- [ ] `GET https://crypto-forever-api.onrender.com/api/health` → `{"status":"ok","ts":"..."}`
+- [ ] `GET https://<REPLACE_WITH_BACKEND_HOSTNAME>/api/health` → `{"status":"ok","ts":"..."}`
+- [ ] `GET https://<REPLACE_WITH_BACKEND_HOSTNAME>/api/settings` → returns default/configured site settings
 - [ ] Logs show `[server] Crypto Forever backend listening on http://0.0.0.0:PORT`
 - [ ] No `FATAL` lines in Render logs
 
 ### Frontend checks
 
-- [ ] `https://crypto-forever-frontend.onrender.com` loads the app (not a blank page)
-- [ ] `https://crypto-forever-frontend.onrender.com/premium` loads (not 404)
-- [ ] `https://crypto-forever-frontend.onrender.com/admin` loads (not 404)
-- [ ] Browser DevTools → Network → any `/api/` request shows `Access-Control-Allow-Origin: https://crypto-forever-frontend.onrender.com`
+- [ ] `https://<REPLACE_WITH_FRONTEND_HOSTNAME>` loads the app (not a blank page)
+- [ ] `https://<REPLACE_WITH_FRONTEND_HOSTNAME>/events-news` loads (not 404)
+- [ ] `https://<REPLACE_WITH_FRONTEND_HOSTNAME>/about` loads (not 404)
+- [ ] `https://<REPLACE_WITH_FRONTEND_HOSTNAME>/admin` loads (not 404)
+- [ ] Browser DevTools → Network → any `/api/` request shows `Access-Control-Allow-Origin` matching your exact frontend origin
 
 ### Auth checks
 
@@ -415,7 +420,7 @@ After both services are live and all environment variables are set:
 | Login fails: `SIWE URI mismatch` | `SIWE_URI` does not match | Update `SIWE_URI`, restart |
 | API calls return `401` after login | `SameSite` cookie not sent | Verify `COOKIE_SAME_SITE=none`, check HTTPS |
 | API calls return `CORS error` | `CORS_ORIGINS` wrong | Update to exact frontend URL, restart backend |
-| `/premium` or `/admin` → 404 | SPA fallback not working | Check `public/_redirects` exists and was built into `dist/` |
+| `/events-news`, `/about`, or `/admin` → 404 | SPA fallback not working | Check `public/_redirects` and `render.yaml` rewrite rules |
 | Login works but session lost on reload | `COOKIE_SECRET` changed between restarts | On free tier ephemeral secret is regenerated — set a fixed `COOKIE_SECRET` |
 | `node:sqlite` not found | Node.js < 22 | Verify `backend/.node-version` = `22`, re-deploy |
 | Frontend shows `localhost:3001` API errors | `VITE_API_URL` not set before build | Set env var, trigger manual redeploy |
@@ -451,13 +456,13 @@ After both services are live and all environment variables are set:
 | Cookie `Secure` | ✅ true | `env.ts` (auto in production) |
 | Cookie `SameSite` | `none` (required for preview) | `COOKIE_SAME_SITE` env var |
 | Cookie HMAC-signed | ✅ true | `@fastify/cookie` with `COOKIE_SECRET` |
-| `COOKIE_SECRET` minimum | ≥ 64 chars | `env.ts:55` — startup crash if violated |
-| CORS allowlist | Exact origin match | `index.ts:41` — no wildcard |
+| `COOKIE_SECRET` minimum | ≥ 64 chars | `env.ts` — startup error if violated |
+| CORS allowlist | Exact origin match | `index.ts` — no wildcard |
 | `credentials: true` | ✅ | Paired with specific origin |
-| SIWE domain check | Exact string equality | `auth.ts:123` |
-| SIWE URI check | Exact string equality | `auth.ts:133` |
+| SIWE domain check | Exact string equality | `auth.ts` |
+| SIWE URI check | Exact string equality | `auth.ts` |
 | Admin access | Server-side session only | `requireAdmin.ts` |
-| Agent ID fail-closed | RPC error → no access | `auth.ts:319` |
+| Agent ID fail-closed | RPC error → `unavailable` / no access | `auth.ts` |
 
 ---
 
@@ -477,20 +482,12 @@ When ready to move beyond free preview:
 
 ---
 
-## Test Results at Time of Writing
+## Verification Before Deploying
 
-All checks passed at commit `b7e0572` (Phase 3 — latest commit on `main`):
-
-```
-Frontend TypeScript    → EXIT:0  (0 errors)
-Frontend lint (oxlint) → EXIT:0  (0 warnings, 0 errors, 71 files)
-Frontend production build → EXIT:0 (built in 741ms, 544 kB / gzip 148 kB)
-Backend TypeScript     → EXIT:0  (0 errors)
-Backend Vitest tests   → 10 test files, 127 tests PASS
-```
+Run all current local verification commands (`npx tsc -b --noEmit`, `npm run lint`, `npm run build`, `node --test tests/chainSwitch.test.ts tests/urlSafety.test.ts`, and `cd backend && npx tsc --noEmit && npm test`) before pushing and deploying. Live end-to-end checks on deployed Render/Vercel hosts still must be executed manually after provisioning real secrets.
 
 ---
 
-*Guide covers Phase 2B and Phase 3 preparation. No services have been deployed,
-no accounts created, no secrets generated by this tool. All secret values must
-be generated and entered manually by a responsible adult in the Render dashboard.*
+*Guide covers preview setup only. No services have been deployed,
+no accounts created, and no real secrets are committed in source control. All secret values must
+be generated and entered manually by the project owner in the hosting dashboard.*

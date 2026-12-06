@@ -173,15 +173,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     // created without Agent ID access. The user can still sign in but all
     // Agent ID-gated routes will return 403 until a successful RPC check.
     let agentIdHandle: string | null = null;
+    let agentIdStatus: 'verified' | 'unverified' | 'unavailable' = 'unverified';
     let agentIdRpcWarning: string | null = null;
     try {
       const result = await verifyAgentId(address);
       agentIdHandle = result.handle;
+      agentIdStatus = result.handle ? 'verified' : 'unverified';
     } catch (err) {
       // RPC failure → no Agent ID access granted (fail-closed).
+      agentIdStatus = 'unavailable';
       agentIdRpcWarning =
         'Agent ID verification is temporarily unavailable. ' +
-        'Premium content access is denied until the check succeeds. ' +
+        'Member verification status remains unverified until the check succeeds. ' +
         'Please sign in again later.';
       // Log only a sanitised message — do not log the raw error, which may
       // contain internal RPC hostnames, IPs, or authentication tokens.
@@ -193,7 +196,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const isAdmin = cfg.ADMIN_ADDRESSES.has(address);
 
     // 9. Create session
-    const session = createSession(address, agentIdHandle, isAdmin);
+    const session = createSession(address, agentIdHandle, isAdmin, agentIdStatus);
 
     // 10. Set signed HttpOnly session cookie
     reply.setCookie(COOKIE_NAME, session.id, {
@@ -208,6 +211,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({
       address,
       agentIdHandle,
+      agentIdStatus,
       isAdmin,
       agentIdRpcWarning,   // null on success; human-readable message on RPC failure
       expiresAt: session.expiresAt.toISOString(),
@@ -242,6 +246,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.send({
         address: session!.address,
         agentIdHandle: session!.agentIdHandle,
+        agentIdStatus: session!.agentIdStatus,
         isAdmin: session!.isAdmin,
         expiresAt: session!.expiresAt.toISOString(),
       });

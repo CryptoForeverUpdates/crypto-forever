@@ -1,12 +1,11 @@
-const SAFE_RASTER_DATA_PREFIXES = [
-  'data:image/png;base64,',
-  'data:image/jpeg;base64,',
-  'data:image/jpg;base64,',
-  'data:image/webp;base64,',
-  'data:image/gif;base64,',
-];
+const TELEGRAM_MEDIA_PROXY_PATH_RE = /^\/api\/media\/telegram\/[A-Za-z0-9_-]{8,200}$/;
 
-const UNSAFE_SVG_PATTERN = /<script\b|javascript:|on[a-z]+\s*=|<foreignObject\b/i;
+/**
+ * Returns true strictly for internal Telegram media proxy paths (/api/media/telegram/:fileId).
+ */
+export function isTelegramMediaPath(rawUrl: string): boolean {
+  return TELEGRAM_MEDIA_PROXY_PATH_RE.test(rawUrl.trim());
+}
 
 /**
  * Validates that an external link uses an explicit http:// or https:// protocol.
@@ -28,28 +27,16 @@ export function sanitizeExternalUrl(rawUrl: string): string {
 }
 
 /**
- * Validates that an image URL is http(s), a safe raster base64 data URI,
- * or a script-free utf8 SVG data URI.
+ * Validates that an image URL is http(s) or an internal Telegram media proxy path
+ * (/api/media/telegram/:fileId). Matches backend validation rules: rejects data URLs,
+ * javascript: URLs, and arbitrary relative paths.
  */
 export function sanitizeImageUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
 
-  const lower = trimmed.toLowerCase();
-  if (SAFE_RASTER_DATA_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+  if (TELEGRAM_MEDIA_PROXY_PATH_RE.test(trimmed)) {
     return trimmed;
-  }
-
-  if (lower.startsWith('data:image/svg+xml;utf8,')) {
-    try {
-      const decoded = decodeURIComponent(trimmed.slice('data:image/svg+xml;utf8,'.length));
-      if (!UNSAFE_SVG_PATTERN.test(decoded)) {
-        return trimmed;
-      }
-    } catch {
-      return '';
-    }
-    return '';
   }
 
   return sanitizeExternalUrl(trimmed);

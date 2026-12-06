@@ -30,6 +30,7 @@ export type AuthStatus = 'idle' | 'loading' | 'signing' | 'verifying' | 'error';
 export interface UseAuthReturn {
   status: AuthStatus;
   error: string | null;
+  rpcWarning: string | null;
   login: (address: string) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
@@ -61,11 +62,13 @@ function buildSiweMessage(params: {
 export function useAuth(onAuthChange: () => void): UseAuthReturn {
   const [status, setStatus] = useState<AuthStatus>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [rpcWarning, setRpcWarning] = useState<string | null>(null);
   const { signMessageAsync } = useSignMessage();
 
   const login = useCallback(async (address: string) => {
     setStatus('loading');
     setError(null);
+    setRpcWarning(null);
 
     try {
       // 1. Fetch nonce (address query param required by backend)
@@ -113,6 +116,11 @@ export function useAuth(onAuthChange: () => void): UseAuthReturn {
         throw new Error(body.error ?? 'Signature verification failed.');
       }
 
+      const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+        agentIdRpcWarning?: string | null;
+      };
+      setRpcWarning(verifyData.agentIdRpcWarning ?? null);
+
       setStatus('idle');
       onAuthChange();
     } catch (err: unknown) {
@@ -154,9 +162,10 @@ export function useAuth(onAuthChange: () => void): UseAuthReturn {
     }
     setStatus('idle');
     setError(null);
+    setRpcWarning(null);
     onAuthChange();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onAuthChange]);
 
-  return { status, error, login, logout, clearError };
+  return { status, error, rpcWarning, login, logout, clearError };
 }
